@@ -1,5 +1,7 @@
 package com.alejandro.mtomaintenance.configuration.stock;
 
+import com.alejandro.mtomaintenance.configuration.security.KeycloakHttpClients;
+import com.alejandro.mtomaintenance.configuration.security.KeycloakHttpProperties;
 import com.alejandro.mtomaintenance.infrastructure.stock.RestClientStockClient;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.timelimiter.TimeLimiterConfig;
@@ -32,9 +34,16 @@ import org.springframework.web.client.RestClient;
  * salen de hilos sin peticion en curso (el consumidor de RabbitMQ, por ejemplo). Sin registro de
  * cliente configurado, las llamadas salen sin token y stock las rechaza con 401: la linea de
  * material queda FAILED con ese motivo, que es lo que se quiere ver.</p>
+ *
+ * <p>La peticion de token lleva plazo ({@link KeycloakHttpClients#clientCredentialsProvider},
+ * {@code app.keycloak.http.token-*}): el cliente de token por defecto de Spring Security no tiene
+ * ninguno, y con un Keycloak que acepta la conexion y no contesta la llamada solo la cortaba el plazo
+ * del circuito (10 s), que es el de una transicion entera. Vencido, es un
+ * {@code OAuth2AuthorizationException} que {@code RestClientStockClient} dice como stock no disponible:
+ * la linea queda FAILED y se reintenta, y cuenta para el circuito.</p>
  */
 @Configuration
-@EnableConfigurationProperties(StockProperties.class)
+@EnableConfigurationProperties({StockProperties.class, KeycloakHttpProperties.class})
 @ConditionalOnProperty(prefix = "app.stock", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class StockClientConfiguration {
 
@@ -47,6 +56,7 @@ public class StockClientConfiguration {
 
     @Bean
     public RestClient stockRestClient(RestClient.Builder builder, StockProperties properties,
+                                      KeycloakHttpProperties httpProperties,
                                       ObjectProvider<ClientRegistrationRepository> clientRegistrations,
                                       ObjectProvider<OAuth2AuthorizedClientService> authorizedClients) {
         RestClient.Builder stockBuilder = builder.clone().baseUrl(properties.baseUrl());
@@ -56,7 +66,7 @@ public class StockClientConfiguration {
         // defecto esta ligado a la peticion HTTP, y estas llamadas corren en el hilo del circuito o
         // del reintento programado, sin peticion (servletRequest cannot be null).
         OAuth2AuthorizedClientManager manager = registrations == null || clients == null ? null
-                : new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, clients);
+                : authorizedClientManager(registrations, clients, httpProperties);
         if (manager == null) {
             LOGGER.warn("No OAuth2 client registration is configured: calls to mto-stock will go out without a bearer token");
         } else {
@@ -72,6 +82,15 @@ public class StockClientConfiguration {
             });
         }
         return stockBuilder.build();
+    }
+
+    private static OAuth2AuthorizedClientManager authorizedClientManager(ClientRegistrationRepository registrations,
+                                                                         OAuth2AuthorizedClientService clients,
+                                                                         KeycloakHttpProperties httpProperties) {
+        AuthorizedClientServiceOAuth2AuthorizedClientManager manager =
+                new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, clients);
+        manager.setAuthorizedClientProvider(KeycloakHttpClients.clientCredentialsProvider(httpProperties));
+        return manager;
     }
 
     /**

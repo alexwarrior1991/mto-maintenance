@@ -235,6 +235,18 @@ app:
     purge-batch-size: 500
     scheduling-enabled: ${APP_OPERATIONS_SCHEDULING_ENABLED:true}
 
+  # Los plazos de las dos llamadas a Keycloak que hace Spring Security por su cuenta. El endpoint de
+  # token de la cuenta de servicio no tenia ninguno (con un Keycloak que acepta y no contesta, la llamada
+  # a mto-stock solo la cortaba el plazo del circuito); el JWK Set con el que se validan los JWT tenia
+  # 30 s + 30 s, el doble de lo que espera el gateway. Conexion mas respuesta del token (7 s) quedan por
+  # debajo del plazo de una transicion (app.stock.sync.deadline, 10 s).
+  keycloak:
+    http:
+      token-connect-timeout: ${KEYCLOAK_TOKEN_CONNECT_TIMEOUT:2s}
+      token-read-timeout: ${KEYCLOAK_TOKEN_READ_TIMEOUT:5s}
+      jwk-set-connect-timeout: ${KEYCLOAK_JWK_SET_CONNECT_TIMEOUT:2s}
+      jwk-set-read-timeout: ${KEYCLOAK_JWK_SET_READ_TIMEOUT:3s}
+
   security:
     # Cliente de Keycloak que representa a esta API. Sus roles de cliente son los permisos que
     # comprueban la cadena de filtros y las anotaciones de seguridad de metodo.

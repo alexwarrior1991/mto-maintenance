@@ -338,7 +338,13 @@ on, `StockCircuitBreakerExecutorConfiguration` gives each call a virtual thread,
 runs it on its own executor, a platform pool the flag does not reach). Its token manager
 is built by `StockClientConfiguration` itself, never taken from the context: the one Spring Security
 registers by default needs an HTTP request in course, and these calls run on the breaker's thread or
-the scheduled retry (`servletRequest cannot be null`, every line `FAILED`). A failure is one
+the scheduled retry (`servletRequest cannot be null`, every line `FAILED`), and its token request has
+a timeout (`KeycloakHttpClients.clientCredentialsProvider`, `app.keycloak.http.token-*`, 2 s / 5 s, the
+classes of `mto-resources`: Spring Security's default token client has none, and a Keycloak that never
+answered was only cut by the breaker's 10 s); past it, an `OAuth2AuthorizationException` that is a
+`StockUnavailableException` like any outage. The JWK Set is downloaded with 2 s / 3 s
+(`app.keycloak.http.jwk-set-*`), and a zero timeout stops the startup (`docs/01-architecture.md`,
+*Deadlines of what waits for others*). A failure is one
 of two exceptions. `StockRejectedException` means stock answered no: a 4xx other than
 401/403/408/429, carrying stock's `errorCode` (409 `STK-001` is no stock). `RestClientStockClient.isRejection`
 is also the predicate the breaker ignores, so rejections never open it. Everything else (network,
@@ -443,7 +449,9 @@ A background operation keeps its request's source, URI and correlation in its re
   `PersistenceLayerTest` +
   `InboxMessageRepositoryDataJpaTest` (the purge statements too) + `MasterDataAssetSyncDataJpaTest`, `EnversAuditDataJpaTest`
   (disables the test transaction on purpose), `MapperLayerTest`, `MessagingLayerTest`,
-  `StockClientTest`, `DomainModelTest`, `JpaEntityModelTest`, `DtoValidationTest`,
+  `StockClientTest` (also the client as the configuration wires it against a local server: a token
+  endpoint that accepts and never answers, and the token client with timeouts still speaking OAuth2;
+  the JWK Set that never answers is a method of `SecurityLayerTest`), `DomainModelTest`, `JpaEntityModelTest`, `DtoValidationTest`,
   `GlobalExceptionHandlerTest`, `SecurityLayerTest`, `ApiAuthorizationRulesTest`,
   `MessagingContractExamplesTest` (one JSON per published event) and, for the outbox copied from
   `mto-configuration`, its own tests under `infrastructure/messaging/outbox` (`OutboxRelayDataJpaTest`
