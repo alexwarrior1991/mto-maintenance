@@ -89,3 +89,33 @@ Rules that keep the layers honest:
   every background operation while it runs (`app.operations.max-active`, 4, is chosen with the pool in
   view). The background work itself runs on `AsyncConfiguration`'s executor, a virtual thread per task
   with the caller's `SecurityContext` and MDC, and so do the material lines of one order transition.
+- **Deadlines of what waits for others**: nothing waits without a limit, and no request waits longer
+  than the gateway (15 s).
+
+  | Wait | Limit | Property (variable) |
+  |---|---|---|
+  | The JWK Set the JWTs are validated with (lazy, cached by Spring Security) | connect 2 s, read 3 s (Spring Security's default is 30 s + 30 s) | `app.keycloak.http.jwk-set-connect-timeout`, `jwk-set-read-timeout` (`KEYCLOAK_JWK_SET_*`) |
+  | The token of `mto-maintenance-svc` (`client_credentials`) | connect 2 s, the whole answer 5 s (Spring Security's default client has **no** timeout) | `app.keycloak.http.token-connect-timeout`, `token-read-timeout` (`KEYCLOAK_TOKEN_*`) |
+  | Each call to `mto-stock` | connect 2 s, read 10 s, and 10 s for the whole call in the circuit `stock` (its token included) | `spring.http.clients.*` (`APP_STOCK_CONNECT_TIMEOUT`, `APP_STOCK_READ_TIMEOUT`), `app.stock.circuit-breaker.timeout` (`APP_STOCK_CB_TIMEOUT`) |
+  | All the material lines of one order transition | 10 s | `app.stock.sync.deadline` (`APP_STOCK_SYNC_DEADLINE`) |
+  | A connection of the pool | 10 s, then 503 `APP-503` | `spring.datasource.hikari.connection-timeout` (`DATABASE_POOL_CONNECTION_TIMEOUT`) |
+
+  `KeycloakHttpClients` (`configuration/security`, the same class as in `mto-resources`) builds the
+  first two as Spring Security builds its defaults (the same message converters and OAuth2 error
+  handler for the token, the same `RestTemplate` for the JWK Set) with the timeouts of
+  `KeycloakHttpProperties` added; one that is zero stops the startup. Until then a Keycloak that
+  accepted the token request and never answered was only cut by the circuit's 10 s, the deadline of a
+  whole transition, and was reported as stock not answering. A token request past its timeout is an
+  `OAuth2AuthorizationException`, which `RestClientStockClient` turns into `StockUnavailableException`
+  like any other outage: the line is left `FAILED`, retried, and the failure counts for the circuit
+  (without a token no call reaches stock either). A JWK Set that cannot be downloaded is a 401 for
+  that request, as before, only sooner: Spring Security's `withJwkSetUri` builder does not expose
+  Nimbus's outage tolerance, so there is none. The circuit `stock` has no slow-call threshold on
+  purpose: a call slower than its 10 s is already a failure, and below that `mto-stock` is slow by
+  design when outputs of one material queue on its row lock, which must not open the circuit.
+
+  No global `lock_timeout`, on purpose: the waits on locks here are part of the rules (the advisory
+  locks that queue the generations of a package and the shifts of a person or a vehicle, the row a
+  background operation's turn is decided on), and a global timeout would turn a write that queued
+  behind another into an error the client has to repeat. What bounds a request is the connection
+  timeout above, `Prefer: respond-async` for what may take long, and the gateway.

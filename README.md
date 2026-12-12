@@ -33,6 +33,8 @@ The ones without a default:
 | `KEYCLOAK_ISSUER_URI` | Realm that issues the tokens (`http://auth.mto.local:8082/realms/mto`) |
 | `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_AUDIENCE` | `mto-maintenance-api` |
 | `KEYCLOAK_SERVICE_CLIENT_SECRET` | Secret of the service account `mto-maintenance-svc` used to call `mto-stock` |
+| `KEYCLOAK_TOKEN_CONNECT_TIMEOUT`, `KEYCLOAK_TOKEN_READ_TIMEOUT` | Timeouts of the token request of that service account (`2s` / `5s`; past them the stock call fails as stock unavailable and the line is retried) |
+| `KEYCLOAK_JWK_SET_CONNECT_TIMEOUT`, `KEYCLOAK_JWK_SET_READ_TIMEOUT` | Timeouts of the JWK Set download the tokens are validated with (`2s` / `3s`; Spring Security's default is 30 s + 30 s) |
 | `MTO_STOCK_URL` | Base URL of `mto-stock` (`http://localhost:8080` from the IDE) |
 | `APP_REPORT_TIME_ZONE` | Zone the exported reports print in and cut their months by (`Asia/Jerusalem`); the JSON stays UTC |
 
