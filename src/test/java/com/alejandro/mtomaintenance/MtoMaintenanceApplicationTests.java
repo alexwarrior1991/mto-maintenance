@@ -61,6 +61,7 @@ import com.alejandro.mtomaintenance.application.exception.ShiftException;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftUpdateRequest;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftInstrumentResponse;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceInstrumentRepository;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.alejandro.mtomaintenance.configuration.async.AsyncConfiguration;
@@ -586,4 +587,17 @@ class MtoMaintenanceApplicationTests extends PostgreSQLTestContainer {
         private BusinessServices() {
         }
     }
+
+    /**
+     * The deadline of {@code spring.rabbitmq.connection-timeout} reaches the factory the broker is
+     * connected with: without it the RabbitMQ client waits 60 s for a host that does not route. No
+     * broker is needed: the factory does not connect until somebody uses it.
+     */
+    @Test
+    void aConnectionToTheBrokerIsNotWaitedForWithoutADeadline() {
+        CachingConnectionFactory factory = context.getBean(CachingConnectionFactory.class);
+
+        assertEquals(5000, factory.getRabbitConnectionFactory().getConnectionTimeout());
+    }
+
 }
