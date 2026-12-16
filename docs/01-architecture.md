@@ -99,6 +99,7 @@ Rules that keep the layers honest:
   | Each call to `mto-stock` | connect 2 s, read 10 s, and 10 s for the whole call in the circuit `stock` (its token included) | `spring.http.clients.*` (`APP_STOCK_CONNECT_TIMEOUT`, `APP_STOCK_READ_TIMEOUT`), `app.stock.circuit-breaker.timeout` (`APP_STOCK_CB_TIMEOUT`) |
   | All the material lines of one order transition | 10 s | `app.stock.sync.deadline` (`APP_STOCK_SYNC_DEADLINE`) |
   | A connection of the pool | 10 s, then 503 `APP-503` | `spring.datasource.hikari.connection-timeout` (`DATABASE_POOL_CONNECTION_TIMEOUT`) |
+  | Opening the connection to RabbitMQ | 5 s (the RabbitMQ client's default is 60 s; its AMQP handshake with a broker that accepts and does not answer is cut at 10 s by the client itself) | `spring.rabbitmq.connection-timeout` (`SPRING_RABBITMQ_CONNECTION_TIMEOUT`) |
 
   `KeycloakHttpClients` (`configuration/security`, the same class as in `mto-resources`) builds the
   first two as Spring Security builds its defaults (the same message converters and OAuth2 error

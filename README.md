@@ -35,6 +35,7 @@ The ones without a default:
 | `KEYCLOAK_SERVICE_CLIENT_SECRET` | Secret of the service account `mto-maintenance-svc` used to call `mto-stock` |
 | `KEYCLOAK_TOKEN_CONNECT_TIMEOUT`, `KEYCLOAK_TOKEN_READ_TIMEOUT` | Timeouts of the token request of that service account (`2s` / `5s`; past them the stock call fails as stock unavailable and the line is retried) |
 | `KEYCLOAK_JWK_SET_CONNECT_TIMEOUT`, `KEYCLOAK_JWK_SET_READ_TIMEOUT` | Timeouts of the JWK Set download the tokens are validated with (`2s` / `3s`; Spring Security's default is 30 s + 30 s) |
+| `SPRING_RABBITMQ_CONNECTION_TIMEOUT` | How long opening the connection to the broker may take (`5s`; the RabbitMQ client's default is 60 s) |
 | `MTO_STOCK_URL` | Base URL of `mto-stock` (`http://localhost:8080` from the IDE) |
 | `APP_REPORT_TIME_ZONE` | Zone the exported reports print in and cut their months by (`Asia/Jerusalem`); the JSON stays UTC |
 
