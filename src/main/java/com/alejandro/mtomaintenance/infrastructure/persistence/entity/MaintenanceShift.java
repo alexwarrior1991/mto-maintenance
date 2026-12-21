@@ -265,7 +265,7 @@ public class MaintenanceShift extends VersionedEntity {
                 .toList();
     }
 
-    /** Si se le exige la dotacion entera para iniciarse: un equipo sincronizado, o uno que ya la lleva. */
+    /** Si en curso se le exige la dotacion entera: un equipo sincronizado, o uno que ya la lleva. Para iniciarse, siempre. */
     public boolean hasCrew() {
         return teamLeader != null || !linemen.isEmpty() || (team != null && team.isSynchronized());
     }

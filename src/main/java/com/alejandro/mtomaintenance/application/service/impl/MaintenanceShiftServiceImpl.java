@@ -104,7 +104,7 @@ class MaintenanceShiftServiceImpl implements MaintenanceShiftService {
         MaintenanceShift shift = MaintenanceShift.builder()
                 .code(codeGenerator.nextShiftCode())
                 .shiftDate(request.shiftDate())
-                .team(request.teamId() == null ? null : lookups.team(request.teamId()))
+                .team(request.teamId() == null ? null : lookups.assignableTeam(request.teamId(), null))
                 .baseName(request.baseName())
                 .vehicle(request.vehicle())
                 .possessionType(request.possessionType())
@@ -168,7 +168,7 @@ class MaintenanceShiftServiceImpl implements MaintenanceShiftService {
         if (patch.clears("teamId")) {
             shift.setTeam(null);
         } else if (request.teamId() != null) {
-            shift.setTeam(lookups.team(request.teamId()));
+            shift.setTeam(lookups.assignableTeam(request.teamId(), shift.getTeam()));
         }
         PatchRules.set(patch, "baseName", request.baseName(), shift::setBaseName);
         PatchRules.set(patch, "vehicle", request.vehicle(), shift::setVehicle);
@@ -271,9 +271,9 @@ class MaintenanceShiftServiceImpl implements MaintenanceShiftService {
         if (request.voltageCutoffAt() != null) {
             shift.setVoltageCutoffAt(request.voltageCutoffAt());
         }
-        // Para iniciarlo, la dotacion entera: un jefe y de 2 a 6 linemen, sus vehiculos disponibles, nada
-        // caducado y un conductor habilitado distinto por cada vehiculo que lo exige.
-        crew.check(shift, true);
+        // Para iniciarlo, la dotacion entera, la lleve o no: un jefe y de 2 a 6 linemen, sus vehiculos
+        // disponibles, nada caducado y un conductor habilitado distinto por cada vehiculo que lo exige.
+        crew.checkToStart(shift);
         shift.setStatus(ShiftStatus.IN_PROGRESS);
         LOGGER.info("Shift {} started at {}", shift.getCode(), shift.getActualStart());
         MaintenanceShift saved = repository.save(shift);

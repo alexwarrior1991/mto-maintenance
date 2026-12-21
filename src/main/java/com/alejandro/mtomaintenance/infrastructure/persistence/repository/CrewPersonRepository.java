@@ -23,18 +23,25 @@ public interface CrewPersonRepository extends JpaRepository<CrewPerson, UUID> {
      * expiresOn}]}), y {@code unavailable} la de sus periodos no disponibles ({@code [{from, to}]},
      * {@code V24}), las dos escritas en la misma sentencia y con la misma marca; {@code null} (un evento de
      * un mto-resources anterior, sin la clave) deja la que habia.</p>
+     *
+     * <p>{@code userId} y {@code userEnabled} ({@code V30}) son su usuario de Keycloak; solo se escriben con
+     * {@code userKnown}, que es que el evento trae esas claves: uno de un mto-resources anterior deja los
+     * guardados.</p>
      */
     @Modifying
     @Query(value = """
-            insert into crew_person (id, code, full_name, username, category, active, qualifications, unavailable, source_sequence_number,
-                                     created_at, updated_at)
-            values (:id, :code, :fullName, cast(:username as varchar), :category, :active,
+            insert into crew_person (id, code, full_name, username, user_id, user_enabled, category, active, qualifications, unavailable,
+                                     source_sequence_number, created_at, updated_at)
+            values (:id, :code, :fullName, cast(:username as varchar), cast(:userId as varchar), cast(:userEnabled as boolean),
+                    :category, :active,
                     coalesce(cast(:qualifications as jsonb), '[]'::jsonb), coalesce(cast(:unavailable as jsonb), '[]'::jsonb),
                     cast(:sequenceNumber as bigint), now(), now())
             on conflict (id) do update
                set code = excluded.code,
                    full_name = excluded.full_name,
                    username = excluded.username,
+                   user_id = case when :userKnown then excluded.user_id else crew_person.user_id end,
+                   user_enabled = case when :userKnown then excluded.user_enabled else crew_person.user_enabled end,
                    category = excluded.category,
                    active = excluded.active,
                    qualifications = coalesce(cast(:qualifications as jsonb), crew_person.qualifications),
@@ -46,7 +53,8 @@ public interface CrewPersonRepository extends JpaRepository<CrewPerson, UUID> {
                 or excluded.source_sequence_number >= crew_person.source_sequence_number
             """, nativeQuery = true)
     int upsertFromResources(@Param("id") UUID id, @Param("code") String code, @Param("fullName") String fullName,
-                            @Param("username") String username, @Param("category") String category, @Param("active") boolean active,
+                            @Param("username") String username, @Param("userKnown") boolean userKnown, @Param("userId") String userId,
+                            @Param("userEnabled") Boolean userEnabled, @Param("category") String category, @Param("active") boolean active,
                             @Param("qualifications") String qualifications, @Param("unavailable") String unavailable,
                             @Param("sequenceNumber") Long sequenceNumber);
 
@@ -56,12 +64,12 @@ public interface CrewPersonRepository extends JpaRepository<CrewPerson, UUID> {
      */
     @Modifying
     @Query(value = """
-            insert into crew_person (id, code, full_name, username, category, active, source_sequence_number, created_at, updated_at)
-            values (:id, :code, :fullName, cast(:username as varchar), :category, true, null, now(), now())
+            insert into crew_person (id, code, full_name, username, user_id, category, active, source_sequence_number, created_at, updated_at)
+            values (:id, :code, :fullName, cast(:username as varchar), cast(:userId as varchar), :category, true, null, now(), now())
             on conflict (id) do nothing
             """, nativeQuery = true)
     int insertIfAbsent(@Param("id") UUID id, @Param("code") String code, @Param("fullName") String fullName,
-                       @Param("username") String username, @Param("category") String category);
+                       @Param("username") String username, @Param("userId") String userId, @Param("category") String category);
 
     /**
      * La persona de un usuario de Keycloak ({@code MaintenanceScope}), sin distinguir mayusculas como

@@ -19,8 +19,8 @@ Functional and technical documentation lives in [`docs/`](docs/README.md).
 - PostgreSQL 17 (any 16+ works; `mto-platform` runs 17)
 - Docker, for the Testcontainers-backed tests and for the local environment
 - RabbitMQ, Keycloak and `mto-stock`, all provided by `mto-platform`; `mto-resources` for the
-  synchronized teams, crews and vehicles (without it, local teams and shifts without a crew work as
-  before)
+  teams, crews and vehicles (without it there are no teams to give to a new order or shift, and no
+  crew to start a shift with)
 
 ## Configuration
 
@@ -124,8 +124,10 @@ sections (`TRACK_SECTION`) are created through the API. See
 The people, the teams and the vehicles come from `mto-resources` through the same idempotent inbox
 (`mto.maintenance.resources.queue`, bound to `mto.resources.{person,team,vehicle}.*`; this service is
 deployed first, because `mto-resources` publishes with `mandatory=true`). A maintenance team of
-`mto-resources` takes over the local team with the same code and is read-only here from then on (409
-`TEA-001`). A shift carries its team leader, supervisor, linemen and vehicles, copied from a
+`mto-resources` takes over the local team with the same code. Teams are no longer created or changed
+here (`POST`/`PUT /teams` are 409 `TEA-001`), a local team of before takes no new orders or shifts, a
+shift does not start without its crew, and a user assigned to an order is the user of a person of
+`mto-resources`. A shift carries its team leader, supervisor, linemen and vehicles, copied from a
 synchronized team when not given: at most 6 linemen, and a leader with 2 to 6 linemen to start;
 vehicles available and towed when they do not move by themselves; nobody and no vehicle in two shifts
 of one night (409 `SHF-001`). Closing says where each vehicle was left, and `mto-resources` reads it

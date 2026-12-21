@@ -2,14 +2,17 @@ package com.alejandro.mtomaintenance.application.service.impl;
 
 import com.alejandro.mtomaintenance.application.exception.AssetDisabledException;
 import com.alejandro.mtomaintenance.application.exception.NotFoundException;
+import com.alejandro.mtomaintenance.application.exception.TeamOfResourcesException;
 import com.alejandro.mtomaintenance.application.exception.ValidationException;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryAsset;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CrewPerson;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.InspectionTemplate;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceOrder;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceShift;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceTaskType;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceTeam;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CatenaryAssetRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CrewPersonRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.InspectionTemplateRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceOrderRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceShiftRepository;
@@ -37,6 +40,7 @@ class MaintenanceLookups {
     private final MaintenanceTeamRepository teamRepository;
     private final MaintenanceTaskTypeRepository taskTypeRepository;
     private final InspectionTemplateRepository templateRepository;
+    private final CrewPersonRepository personRepository;
 
     CatenaryAsset asset(UUID id) {
         return assetRepository.findById(id).orElseThrow(() -> new NotFoundException("Catenary asset", id));
@@ -66,6 +70,41 @@ class MaintenanceLookups {
 
     MaintenanceTeam team(UUID id) {
         return teamRepository.findById(id).orElseThrow(() -> new NotFoundException("Maintenance team", id));
+    }
+
+    /**
+     * El equipo que se le da a una orden o a un turno desde ahora: uno de mto-resources y activo. Uno
+     * local, de antes, se queda en lo que ya lo lleva pero no recibe nada nuevo, y uno desactivado alli
+     * tampoco: 409 {@code TEA-001}. El que la orden o el turno ya llevaba ({@code current}) no se vuelve a
+     * mirar: los {@code PUT} lo mandan otra vez sin elegirlo.
+     */
+    MaintenanceTeam assignableTeam(UUID id, MaintenanceTeam current) {
+        if (current != null && id.equals(current.getId())) {
+            return current;
+        }
+        MaintenanceTeam team = team(id);
+        if (!team.isSynchronized()) {
+            throw new TeamOfResourcesException("Team " + team.getCode() + " is a local team of before, without people or vehicles of "
+                    + "mto-resources: it takes no new orders or shifts. Create it in Recursos > Organigrama with the same code");
+        }
+        if (!Boolean.TRUE.equals(team.getActive())) {
+            throw new TeamOfResourcesException("Team " + team.getCode() + " is deactivated in mto-resources (Recursos > Organigrama): "
+                    + "it takes no new orders or shifts");
+        }
+        return team;
+    }
+
+    /**
+     * El usuario al que se asigna una orden cuando se da expresamente: el de una persona activa de
+     * mto-resources, sin distinguir mayusculas como Keycloak, y tal como ella lo lleva. Si no, 400.
+     */
+    String assignableUser(String assignedUser) {
+        String username = assignedUser.trim();
+        return personRepository.findByUsername(username)
+                .filter(person -> Boolean.TRUE.equals(person.getActive()))
+                .map(CrewPerson::getUsername)
+                .orElseThrow(() -> new ValidationException("assignedUser: " + username + " is not the user of an active person of "
+                        + "mto-resources (Recursos > Personal)"));
     }
 
     Optional<InspectionTemplate> activeTemplate(CatenaryAsset asset) {

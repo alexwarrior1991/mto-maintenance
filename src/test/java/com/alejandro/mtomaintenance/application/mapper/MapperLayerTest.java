@@ -26,6 +26,7 @@ import com.alejandro.mtomaintenance.application.dto.inspection.MaintenanceInspec
 import com.alejandro.mtomaintenance.application.dto.material.MaterialUsageResponse;
 import com.alejandro.mtomaintenance.application.dto.tasktype.MaintenanceTaskTypeResponse;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamResponse;
+import com.alejandro.mtomaintenance.application.dto.team.TeamVehicleResponse;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamSummaryResponse;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryDefect;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.DefectSeverity;
@@ -304,15 +305,18 @@ class MapperLayerTest {
             assertEquals(FunctionalGroup.OVERHEAD_CONDUCTORS, typeResponse.functionalGroup());
             assertEquals(team.getId(), teamSummary.id());
             assertEquals("Rishpon", teamSummary.baseName());
-            assertEquals(Set.of(6L, 7L), context.getBean(MaintenanceTeamMapper.class).toResponse(team).executionPackageIds());
-            assertNull(context.getBean(MaintenanceTeamMapper.class).toResponse(team).sourceEntityId(), "A local team has no unit");
+            assertEquals(Set.of(6L, 7L), context.getBean(MaintenanceTeamMapper.class).toResponse(team, List.of()).executionPackageIds());
+            assertNull(context.getBean(MaintenanceTeamMapper.class).toResponse(team, List.of()).sourceEntityId(), "A local team has no unit");
 
             // Uno de mto-resources lleva el id de su unidad, con el que una pantalla enlaza su ficha del organigrama.
             UUID unitId = UUID.randomUUID();
+            UUID vehicleId = UUID.randomUUID();
             MaintenanceTeamResponse synchronizedTeam = context.getBean(MaintenanceTeamMapper.class).toResponse(MaintenanceTeam.builder()
-                    .code("B").name("Team B").sourceService("mto-resources").sourceEntityId(unitId).build());
+                    .code("B").name("Team B").sourceService("mto-resources").sourceEntityId(unitId).build(),
+                    List.of(new TeamVehicleResponse(vehicleId, "RR-07", true)));
             assertTrue(synchronizedTeam.synchronizedFromResources());
             assertEquals(unitId, synchronizedTeam.sourceEntityId());
+            assertEquals(List.of(new TeamVehicleResponse(vehicleId, "RR-07", true)), synchronizedTeam.vehicles(), "Its vehicles of mto-resources");
         });
     }
 }

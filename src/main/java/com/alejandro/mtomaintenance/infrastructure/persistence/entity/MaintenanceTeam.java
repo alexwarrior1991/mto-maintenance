@@ -33,8 +33,10 @@ import java.util.UUID;
  *
  * <p>Uno <b>sincronizado</b> ({@code sourceService = mto-resources}) es de mto-resources: su jefe, su
  * supervisor, sus linemen y su vehiculo por defecto los escribe con SQL nativo
- * {@code MaintenanceTeamRepository}, y por eso esas columnas no las escribe JPA. Uno local, de antes,
- * se edita aqui hasta que se da de alta alli con su codigo y se adopta.</p>
+ * {@code MaintenanceTeamRepository}, y por eso esas columnas no las escribe JPA; sus vehiculos
+ * ({@code maintenance_team_vehicle}, {@code V30}) tambien, y se leen con ese repositorio. Uno local, de
+ * antes, ya no se crea ni se edita aqui ni recibe trabajo nuevo: se queda en lo que lo referencia hasta
+ * que se da de alta alli con su codigo y se adopta.</p>
  */
 @Entity
 @Table(name = "maintenance_team", uniqueConstraints = @UniqueConstraint(name = "uq_maintenance_team_code", columnNames = "code"))

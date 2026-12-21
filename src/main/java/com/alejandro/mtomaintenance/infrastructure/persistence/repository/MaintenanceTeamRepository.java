@@ -1,13 +1,12 @@
 package com.alejandro.mtomaintenance.infrastructure.persistence.repository;
 
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceTeam;
-import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,16 +18,6 @@ public interface MaintenanceTeamRepository extends JpaRepository<MaintenanceTeam
     boolean existsByCode(String code);
 
     Optional<MaintenanceTeam> findBySourceEntityId(UUID sourceEntityId);
-
-    /**
-     * El equipo con su fila bloqueada hasta el final de la transaccion ({@code PUT /teams/{id}}). El
-     * primer evento de mto-resources lo adopta con un {@code UPDATE} de esa fila ({@link #adoptByCode}):
-     * o espera a que la modificacion confirme y la sustituye, o la modificacion espera a la adopcion y
-     * ya lo ve sincronizado. Sin el cerrojo, una modificacion que lo leyo local pisaria lo adoptado.
-     */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select t from MaintenanceTeam t where t.id = :id")
-    Optional<MaintenanceTeam> findForUpdateById(@Param("id") UUID id);
 
     /**
      * Adopta el equipo local de ese codigo la primera vez que mto-resources publica uno: desde ese
@@ -104,6 +93,55 @@ public interface MaintenanceTeamRepository extends JpaRepository<MaintenanceTeam
             on conflict do nothing
             """, nativeQuery = true)
     int insertExecutionPackage(@Param("teamId") UUID teamId, @Param("executionPackageId") Long executionPackageId);
+
+    @Modifying
+    @Query(value = "delete from maintenance_team_vehicle where team_id = :teamId", nativeQuery = true)
+    int deleteVehicles(@Param("teamId") UUID teamId);
+
+    /** Un vehiculo del equipo ({@code V30}), con el codigo que trae el evento: puede llegar antes que el vehiculo. */
+    @Modifying
+    @Query(value = """
+            insert into maintenance_team_vehicle (team_id, vehicle_id, code, main)
+            values (:teamId, :vehicleId, cast(:code as varchar), :main)
+            on conflict (team_id, vehicle_id) do update set code = excluded.code, main = excluded.main
+            """, nativeQuery = true)
+    int insertVehicle(@Param("teamId") UUID teamId, @Param("vehicleId") UUID vehicleId, @Param("code") String code,
+                      @Param("main") boolean main);
+
+    /**
+     * Los vehiculos de esos equipos, por codigo: el de {@code fleet_vehicle} si el vehiculo ya llego, si no
+     * el que trajo el evento del equipo.
+     */
+    @Query(value = """
+            select tv.team_id as "teamId", tv.vehicle_id as "vehicleId", coalesce(fv.code, tv.code) as "code", tv.main as "main"
+              from maintenance_team_vehicle tv
+              left join fleet_vehicle fv on fv.id = tv.vehicle_id
+             where tv.team_id in (:teamIds)
+             order by coalesce(fv.code, tv.code), tv.vehicle_id
+            """, nativeQuery = true)
+    List<TeamVehicleRow> findVehicles(@Param("teamIds") Collection<UUID> teamIds);
+
+    /** Los vehiculos del equipo que ya han llegado de mto-resources: los que un turno suyo puede llevar. */
+    @Query(value = """
+            select tv.vehicle_id
+              from maintenance_team_vehicle tv
+              join fleet_vehicle fv on fv.id = tv.vehicle_id
+             where tv.team_id = :teamId
+             order by fv.code, tv.vehicle_id
+            """, nativeQuery = true)
+    List<UUID> findKnownVehicleIds(@Param("teamId") UUID teamId);
+
+    /** Una fila de {@link #findVehicles}. */
+    interface TeamVehicleRow {
+
+        UUID getTeamId();
+
+        UUID getVehicleId();
+
+        String getCode();
+
+        Boolean getMain();
+    }
 
     /**
      * Los EP de los equipos sincronizados y activos de una persona ({@code MaintenanceScope}): los que dirige

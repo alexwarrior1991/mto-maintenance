@@ -18,14 +18,14 @@ import java.util.UUID;
 
 /**
  * Un equipo de mto-resources ({@code team.*}): el equipo sincronizado, su jefe, su supervisor, su jefe de
- * supervisores ({@code V24}: cuenta para el ambito por EP), sus linemen y sus EP. Solo los de disciplina {@code MAINTENANCE}; los de construccion no son de aqui.
+ * supervisores ({@code V24}: cuenta para el ambito por EP), sus linemen, sus EP y sus vehiculos. Solo los de disciplina {@code MAINTENANCE}; los de construccion no son de aqui.
  *
  * <ol>
  *   <li>Las personas que trae se insertan si no estaban ({@code ON CONFLICT DO NOTHING}): el evento del
  *       equipo puede llegar antes que el de cada persona, que luego las pisa.</li>
  *   <li>La primera vez, el equipo local de ese codigo se adopta: desde entonces es de mto-resources.</li>
  *   <li>El upsert con la marca de agua dentro del {@code WHERE}; si llego tarde, no se toca nada mas.</li>
- *   <li>Linemen y EP se sustituyen enteros: el evento trae la lista completa.</li>
+ *   <li>Linemen, EP y vehiculos ({@code V30}) se sustituyen enteros: el evento trae la lista completa.</li>
  * </ol>
  */
 @Service
@@ -87,7 +87,33 @@ class ResourcesTeamHandler implements IncomingEventHandler {
                 }
             }
         }
-        LOGGER.info("Team {} {} from mto-resources applied: leader={}, linemen={}", code, event.eventName(), leader, members.size());
+        int vehicles = replaceVehicles(teamId, event, vehicle);
+        LOGGER.info("Team {} {} from mto-resources applied: leader={}, linemen={}, vehicles={}", code, event.eventName(), leader,
+                members.size(), vehicles);
+    }
+
+    /**
+     * Los vehiculos del equipo, enteros: {@code vehicles [{id, code, main}]}. Un evento sin la clave (un
+     * mto-resources anterior) deja como unico el vehiculo por defecto, que es lo que habia.
+     */
+    private int replaceVehicles(UUID teamId, IncomingEvent event, MasterDataPayload defaultVehicle) {
+        teamRepository.deleteVehicles(teamId);
+        UUID defaultId = ResourcesPayloads.uuidOrNull(defaultVehicle.string("id"));
+        if (!(event.values().get("vehicles") instanceof List<?>)) {
+            if (defaultId == null) {
+                return 0;
+            }
+            return teamRepository.insertVehicle(teamId, defaultId, defaultVehicle.string("code"), true);
+        }
+        int written = 0;
+        for (MasterDataPayload vehicle : MasterDataPayload.of(event.values()).nestedList("vehicles")) {
+            UUID id = ResourcesPayloads.uuidOrNull(vehicle.string("id"));
+            if (id != null) {
+                teamRepository.insertVehicle(teamId, id, vehicle.string("code"), vehicle.bool("main", id.equals(defaultId)));
+                written++;
+            }
+        }
+        return written;
     }
 
     /** La persona tal como viaja dentro del equipo; se inserta si no estaba. */
@@ -97,7 +123,7 @@ class ResourcesTeamHandler implements IncomingEventHandler {
             return null;
         }
         personRepository.insertIfAbsent(id, Objects.requireNonNullElse(person.string("code"), id.toString().substring(0, 16)),
-                Objects.requireNonNullElse(person.string("fullName"), "?"), person.string("username"),
+                Objects.requireNonNullElse(person.string("fullName"), "?"), person.string("username"), person.string("userId"),
                 Objects.requireNonNullElse(person.string("category"), "WORKER"));
         return id;
     }

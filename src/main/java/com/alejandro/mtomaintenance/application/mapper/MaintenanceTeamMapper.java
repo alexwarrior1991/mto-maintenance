@@ -3,6 +3,7 @@ package com.alejandro.mtomaintenance.application.mapper;
 import com.alejandro.mtomaintenance.application.dto.crew.CrewPersonSummary;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamResponse;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamSummaryResponse;
+import com.alejandro.mtomaintenance.application.dto.team.TeamVehicleResponse;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CrewPerson;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceTeam;
 import org.mapstruct.Mapper;
@@ -17,7 +18,8 @@ public interface MaintenanceTeamMapper {
     @Mapping(target = "audit", source = "team")
     @Mapping(target = "synchronizedFromResources", expression = "java(team.isSynchronized())")
     @Mapping(target = "members", expression = "java(members(team))")
-    MaintenanceTeamResponse toResponse(MaintenanceTeam team);
+    @Mapping(target = "vehicles", source = "vehicles")
+    MaintenanceTeamResponse toResponse(MaintenanceTeam team, List<TeamVehicleResponse> vehicles);
 
     CrewPersonSummary toSummary(CrewPerson person);
 

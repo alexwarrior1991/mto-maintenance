@@ -14,6 +14,7 @@ final class CrewSummaries {
     }
 
     static CrewPersonSummary of(CrewPerson person) {
-        return new CrewPersonSummary(person.getId(), person.getCode(), person.getFullName(), person.getUsername(), person.getCategory());
+        return new CrewPersonSummary(person.getId(), person.getCode(), person.getFullName(), person.getUsername(), person.getCategory(),
+                person.getUserId(), person.getUserEnabled());
     }
 }

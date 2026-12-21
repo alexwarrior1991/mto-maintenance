@@ -210,7 +210,7 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
         entityManager.clear();
 
         MaintenanceLookups lookups = new MaintenanceLookups(assetRepository, orderRepository, shiftRepository, teamRepository,
-                taskTypeRepository, templateRepository);
+                taskTypeRepository, templateRepository, personRepository);
         MaintenanceScope scope = org.mockito.Mockito.mock(MaintenanceScope.class);
         MaterialStockSynchronizer stock = org.mockito.Mockito.mock(MaterialStockSynchronizer.class);
         org.hibernate.stat.Statistics statistics = entityManager.getEntityManagerFactory().unwrap(org.hibernate.SessionFactory.class).getStatistics();
@@ -1261,6 +1261,108 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
     }
 
     @Test
+    void aTeamKeepsItsVehiclesOfMtoResourcesAndAnEventWithoutThemLeavesItsDefaultVehicle() {
+        String code = "V" + (System.nanoTime() % 1_000_000_000L);
+        UUID teamId = UUID.randomUUID();
+        Map<String, Object> leader = crewMember("TEAM_LEADER");
+        List<Map<String, Object>> linemen = List.of(crewMember("WORKER"), crewMember("WORKER"));
+        IncomingEventHandler handler = new ResourcesTeamHandler(teamRepository, personRepository);
+
+        // Un mto-resources anterior, sin la clave vehicles: su vehiculo por defecto es su unico vehiculo.
+        IncomingEvent before = teamEvent(teamId, code, "Team " + code, leader, null, linemen, List.of(4));
+        UUID defaultVehicle = UUID.fromString((String) ((Map<?, ?>) before.values().get("defaultVehicle")).get("id"));
+        handler.handle(before, resourcesContext(1L));
+        entityManager.flush();
+        entityManager.clear();
+        UUID localId = teamRepository.findByCode(code).orElseThrow().getId();
+        List<MaintenanceTeamRepository.TeamVehicleRow> only = teamRepository.findVehicles(List.of(localId));
+        assertEquals(List.of(defaultVehicle), only.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getVehicleId).toList());
+        assertEquals(List.of(true), only.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getMain).toList());
+        assertEquals(List.of("RR-07"), only.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getCode).toList(), "The code the event brought");
+        assertEquals(List.of(), teamRepository.findKnownVehicleIds(localId), "The vehicle has not arrived yet: a shift cannot carry it");
+
+        // Con la clave: la lista entera sustituye a la anterior, con su principal.
+        UUID van = UUID.randomUUID();
+        String vanCode = "VAN-" + van.toString().substring(0, 6);
+        IncomingEvent withVehicles = teamEvent(teamId, code, "Team " + code, leader, null, linemen, List.of(4));
+        withVehicles.values().put("defaultVehicle", Map.of("id", defaultVehicle.toString(), "code", "RR-07"));
+        withVehicles.values().put("vehicles", List.of(
+                Map.of("id", defaultVehicle.toString(), "code", "RR-07", "main", true),
+                Map.of("id", van.toString(), "code", "old-code", "main", false)));
+        handler.handle(withVehicles, resourcesContext(3L));
+        // Uno que llega tarde no toca nada, tampoco los vehiculos.
+        IncomingEvent late = teamEvent(teamId, code, "stale", leader, null, linemen, List.of(4));
+        late.values().put("vehicles", List.of());
+        handler.handle(late, resourcesContext(2L));
+        // El vehiculo llega: su codigo de la flota manda sobre el que trajo el equipo.
+        vehicleRepository.upsertFromResources(van, vanCode, "Van", "VAN", "Van", "ROAD_ONLY", "VAN", true, false, false, 5, "OPERATIONAL",
+                true, true, null, null, false, null, null, 1L);
+        entityManager.flush();
+        entityManager.clear();
+
+        List<MaintenanceTeamRepository.TeamVehicleRow> both = teamRepository.findVehicles(List.of(localId));
+        assertEquals(java.util.Set.of(defaultVehicle, van),
+                both.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getVehicleId).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(java.util.Set.of("RR-07", vanCode),
+                both.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getCode).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of(defaultVehicle), both.stream().filter(MaintenanceTeamRepository.TeamVehicleRow::getMain)
+                .map(MaintenanceTeamRepository.TeamVehicleRow::getVehicleId).toList(), "One main vehicle: the default one");
+        assertEquals(List.of(van), teamRepository.findKnownVehicleIds(localId));
+        assertEquals("Team " + code, teamRepository.findByCode(code).orElseThrow().getName());
+
+        // Una lista vacia los quita todos.
+        IncomingEvent none = teamEvent(teamId, code, "Team " + code, leader, null, linemen, List.of(4));
+        none.values().put("vehicles", List.of());
+        handler.handle(none, resourcesContext(4L));
+        entityManager.flush();
+        assertEquals(List.of(), teamRepository.findVehicles(List.of(localId)));
+    }
+
+    @Test
+    void aPersonKeepsTheUserOfKeycloakAndAnEventWithoutItKeepsTheStoredOne() {
+        UUID personId = UUID.randomUUID();
+        String code = "PER-" + personId.toString().substring(0, 8);
+        IncomingEventHandler people = new ResourcesPersonHandler(personRepository);
+        Map<String, Object> event = personValues(code, "Eli Katz", "TEAM_LEADER", true);
+        event.put("username", "eli.katz");
+        event.put("userId", "6f1b1c8e-0000-4000-8000-0000000000aa");
+        event.put("userEnabled", false);
+
+        people.handle(new IncomingEvent("person", personId.toString(), "updated", event), resourcesContext(5L));
+        // Un mto-resources anterior no trae las claves: lo demas se aplica y el usuario se queda.
+        people.handle(personEvent(personId, code, "Eli Katz (renamed)", "TEAM_LEADER", true), resourcesContext(6L));
+        entityManager.flush();
+        entityManager.clear();
+        CrewPerson kept = personRepository.findById(personId).orElseThrow();
+        assertEquals("Eli Katz (renamed)", kept.getFullName());
+        assertEquals("6f1b1c8e-0000-4000-8000-0000000000aa", kept.getUserId(), "Without the key the stored user stays");
+        assertEquals(Boolean.FALSE, kept.getUserEnabled());
+
+        // Con las claves a null, la persona ya no tiene usuario.
+        Map<String, Object> without = personValues(code, "Eli Katz", "TEAM_LEADER", true);
+        without.put("userId", null);
+        without.put("userEnabled", null);
+        people.handle(new IncomingEvent("person", personId.toString(), "updated", without), resourcesContext(7L));
+        entityManager.flush();
+        entityManager.clear();
+        CrewPerson cleared = personRepository.findById(personId).orElseThrow();
+        assertNull(cleared.getUserId());
+        assertNull(cleared.getUserEnabled());
+
+        // La que llega dentro de un equipo trae su userId; si esta activo lo dira su propio evento.
+        Map<String, Object> lineman = crewMember("WORKER");
+        lineman.put("userId", "6f1b1c8e-0000-4000-8000-0000000000bb");
+        new ResourcesTeamHandler(teamRepository, personRepository).handle(teamEvent(UUID.randomUUID(),
+                "U" + (System.nanoTime() % 1_000_000_000L), "Team", crewMember("TEAM_LEADER"), null, List.of(lineman, crewMember("WORKER")),
+                List.of()), resourcesContext(3L));
+        entityManager.flush();
+        entityManager.clear();
+        CrewPerson inside = personRepository.findById(UUID.fromString((String) lineman.get("personId"))).orElseThrow();
+        assertEquals("6f1b1c8e-0000-4000-8000-0000000000bb", inside.getUserId());
+        assertNull(inside.getUserEnabled());
+    }
+
+    @Test
     void aConstructionTeamIsNotOfMaintenanceAndIsIgnored() {
         String code = "C" + (System.nanoTime() % 1_000_000_000L);
         Map<String, Object> values = new HashMap<>(teamEvent(UUID.randomUUID(), code, "Construction", crewMember("TEAM_LEADER"), null,
@@ -1883,6 +1985,8 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
                 person.getQualifications(), "qualifications[]");
         assertEquals(List.of(new UnavailablePeriod(LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 13))), person.getUnavailable(), "unavailable[]");
         assertEquals(2L, person.getSourceSequenceNumber());
+        assertEquals("6f1b1c8e-0000-4000-8000-000000000003", person.getUserId(), "userId");
+        assertEquals(Boolean.TRUE, person.getUserEnabled(), "userEnabled");
 
         MaintenanceTeam team = teamRepository.findByCode("A").orElseThrow();
         assertEquals(localTeamA, team.getId(), "The local team A is adopted, not duplicated");
@@ -1901,10 +2005,19 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
                 team.getMembers().stream().map(CrewPerson::getCode).collect(java.util.stream.Collectors.toSet()), "members[]");
         assertEquals(java.util.Set.of(4L, 5L, 6L), team.getExecutionPackageIds(), "executionPackageIds");
         assertEquals(4L, team.getSourceSequenceNumber());
+        // vehicles[]: los dos del equipo, por codigo, con el principal; el que no ha llegado lleva el codigo del evento.
+        List<MaintenanceTeamRepository.TeamVehicleRow> teamVehicles = teamRepository.findVehicles(List.of(localTeamA));
+        assertEquals(List.of("RR-07", "VAN-02"), teamVehicles.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getCode).toList(), "vehicles[].code");
+        assertEquals(List.of(vehicleId, UUID.fromString("f0000000-0000-4000-8000-000000000002")),
+                teamVehicles.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getVehicleId).toList(), "vehicles[].id");
+        assertEquals(List.of(true, false), teamVehicles.stream().map(MaintenanceTeamRepository.TeamVehicleRow::getMain).toList(), "vehicles[].main");
+        assertEquals(List.of(vehicleId), teamRepository.findKnownVehicleIds(localTeamA), "Only the vehicle that has arrived can go in a shift");
         CrewPerson supervisor = personRepository.findById(UUID.fromString("c0000000-0000-4000-8000-000000000002")).orElseThrow();
         assertEquals("Dana Mizrahi", supervisor.getFullName(), "A person that arrives inside the team is inserted as it travels there");
         assertEquals("equipo.supervisor", supervisor.getUsername());
         assertEquals("SUPERVISOR", supervisor.getCategory());
+        assertEquals("6f1b1c8e-0000-4000-8000-000000000002", supervisor.getUserId(), "supervisor.userId");
+        assertNull(supervisor.getUserEnabled(), "A team does not say whether the user is enabled: its own event will");
 
         FleetVehicle vehicle = vehicleRepository.findById(vehicleId).orElseThrow();
         assertEquals("RR-07", vehicle.getCode(), "code");

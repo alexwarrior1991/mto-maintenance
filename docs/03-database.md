@@ -67,7 +67,7 @@ channels: `source_service` is `mto-configuration` for the master data and, since
 
 - `maintenance_team`: `A` (Team A - Rishpon) and `B` (Team B - Mishmar), with their base and vehicle
   as text. No migration seeds their execution packages: `maintenance_team_execution_package` starts
-  empty for them (a local team gets its packages through `POST`/`PUT /teams`), and since `V19` a team
+  empty for them, and since `V19` a team
   gets them from `mto-resources` when it is adopted, which also empties its base: a synchronized team
   has none.
 - `maintenance_task_type`: the 30 codes of the OCS plan with functional group, standard minutes
@@ -502,6 +502,22 @@ tables that are already large**, create each index by hand first with `CREATE IN
 NOT EXISTS` and the same name and definition (outside a transaction; drop and repeat one left
 `INVALID`), and let the migration run afterwards as a no-op. `PersistenceLayerTest` checks the
 seventeen definitions.
+
+## Team vehicles and the user of a person (`V30`)
+
+- `maintenance_team_vehicle (team_id, vehicle_id, code varchar(32), main)`: the vehicles of a
+  synchronized team (`team.*.vehicles`), replaced whole by every applied team event, behind the team's
+  watermark like its linemen. PK on the pair, FK to the team `on delete cascade`, **no FK** to
+  `fleet_vehicle` (the team may arrive before the vehicle; `code` is the one the event brought, and
+  the fleet's wins once it is there), index on `vehicle_id`. The migration gives every synchronized
+  team its `default_vehicle_id` as its only vehicle, which is also what an event without the key does.
+  No entity maps it: `MaintenanceTeamRepository.findVehicles`/`findKnownVehicleIds` read it.
+- `crew_person.user_id varchar(64)` and `user_enabled boolean` (`person.*.userId`/`userEnabled`): the
+  Keycloak user of the person and whether it may log in, `NULL` when there is none or it is not known,
+  written in the same statement as the rest of the row; an event without the keys keeps the stored
+  ones. A person inserted from a team event gets the `userId` its reference carries.
+
+Neither table is audited (native SQL only), so there is no `_aud` twin.
 
 ## Auditing (`V4`)
 

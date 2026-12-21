@@ -9,6 +9,7 @@ import com.alejandro.mtomaintenance.application.exception.MaterialUsageException
 import com.alejandro.mtomaintenance.application.exception.NotFoundException;
 import com.alejandro.mtomaintenance.application.exception.ScopeException;
 import com.alejandro.mtomaintenance.application.exception.ShiftException;
+import com.alejandro.mtomaintenance.application.exception.TeamOfResourcesException;
 import com.alejandro.mtomaintenance.application.exception.StaleVersionException;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
@@ -72,6 +73,8 @@ class GlobalExceptionHandlerTest {
         assertEquals("AST-001", codeOf(handler.handleStateConflict(new AssetDisabledException("no"), request), HttpStatus.CONFLICT));
         assertEquals("SHF-001", codeOf(handler.handleStateConflict(new ShiftException("no"), request), HttpStatus.CONFLICT));
         assertEquals("MAT-001", codeOf(handler.handleStateConflict(new MaterialUsageException("no"), request), HttpStatus.CONFLICT));
+        assertEquals("TEA-001", codeOf(handler.handleStateConflict(new TeamOfResourcesException("teams are of mto-resources"), request),
+                HttpStatus.CONFLICT), "Creating or changing a team here, or giving a local one to a new order or shift");
         assertEquals("AST-409", codeOf(handler.handleDuplicateCode(new DuplicateCodeException("Catenary asset", "SEC-1"), request), HttpStatus.CONFLICT));
     }
 

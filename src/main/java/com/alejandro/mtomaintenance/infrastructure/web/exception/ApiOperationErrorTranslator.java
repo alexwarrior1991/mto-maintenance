@@ -12,7 +12,7 @@ import com.alejandro.mtomaintenance.application.exception.ShiftException;
 import com.alejandro.mtomaintenance.application.exception.StaleVersionException;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
-import com.alejandro.mtomaintenance.application.exception.SynchronizedTeamException;
+import com.alejandro.mtomaintenance.application.exception.TeamOfResourcesException;
 import com.alejandro.mtomaintenance.application.exception.TooManyOperationsException;
 import com.alejandro.mtomaintenance.application.exception.ValidationException;
 import com.alejandro.mtomaintenance.application.service.OperationErrorTranslator;
@@ -55,7 +55,7 @@ class ApiOperationErrorTranslator implements OperationErrorTranslator {
             case AssetDisabledException ignored -> HttpStatus.CONFLICT;
             case ShiftException ignored -> HttpStatus.CONFLICT;
             case MaterialUsageException ignored -> HttpStatus.CONFLICT;
-            case SynchronizedTeamException ignored -> HttpStatus.CONFLICT;
+            case TeamOfResourcesException ignored -> HttpStatus.CONFLICT;
             case StaleVersionException ignored -> HttpStatus.CONFLICT;
             case InspectionException ignored -> HttpStatus.UNPROCESSABLE_CONTENT;
             case StockUnavailableException ignored -> HttpStatus.SERVICE_UNAVAILABLE;

@@ -14,7 +14,7 @@ import com.alejandro.mtomaintenance.application.dto.asset.CatenaryAssetUpdateReq
 import com.alejandro.mtomaintenance.application.dto.asset.PreventiveDueSoonReport;
 import com.alejandro.mtomaintenance.application.dto.messaging.DomainEvent;
 import com.alejandro.mtomaintenance.application.dto.shift.VehicleParkingRequest;
-import com.alejandro.mtomaintenance.application.exception.SynchronizedTeamException;
+import com.alejandro.mtomaintenance.application.exception.TeamOfResourcesException;
 import com.alejandro.mtomaintenance.application.service.DomainEventPublisher;
 import com.alejandro.mtomaintenance.configuration.events.PreventiveDueSoonProperties;
 import com.alejandro.mtomaintenance.configuration.reports.ReportProperties;
@@ -95,6 +95,7 @@ import com.alejandro.mtomaintenance.application.dto.task.TaskMaterialRequest;
 import com.alejandro.mtomaintenance.application.dto.tasktype.MaintenanceTaskTypeResponse;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamRequest;
 import com.alejandro.mtomaintenance.application.dto.team.MaintenanceTeamSummaryResponse;
+import com.alejandro.mtomaintenance.application.dto.team.TeamVehicleResponse;
 import com.alejandro.mtomaintenance.application.exception.AssetDisabledException;
 import com.alejandro.mtomaintenance.application.exception.DuplicateCodeException;
 import com.alejandro.mtomaintenance.application.exception.InspectionException;
@@ -312,6 +313,7 @@ class BusinessLayerTest {
         OrderFixture fixture = new OrderFixture();
         MaintenanceOrder order = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.IN_PROGRESS);
         when(fixture.lookups.order(order.getId())).thenReturn(order);
+        userOf(fixture.people, "yossi");
 
         fixture.service.assign(order.getId(), new AssignOrderRequest(null, "yossi", null));
 
@@ -1519,6 +1521,7 @@ class BusinessLayerTest {
         // En DRAFT se edita todo, pero el rango kp resultante sigue teniendo que ser valido.
         MaintenanceOrder draft = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.DRAFT);
         when(fixture.lookups.order(draft.getId())).thenReturn(draft);
+        userOf(fixture.people, "yossi");
         fixture.service.update(draft.getId(), new MaintenanceOrderUpdateRequest(" Preventive T2 ", null, null, LocalDate.of(2026, 2, 1),
                 null, "yossi", null, 7L, null, null, null, null, null, null));
         assertEquals("Preventive T2", draft.getTitle());
@@ -1594,7 +1597,7 @@ class BusinessLayerTest {
     void anOrderIsAssignedToATeamFromPlannedAndCannotBeAssignedFromDraft() {
         OrderFixture fixture = new OrderFixture();
         MaintenanceOrder planned = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.PLANNED);
-        MaintenanceTeam team = team("A");
+        MaintenanceTeam team = resourcesTeam("A");
         when(fixture.lookups.order(planned.getId())).thenReturn(planned);
         when(fixture.lookups.team(team.getId())).thenReturn(team);
 
@@ -1630,7 +1633,9 @@ class BusinessLayerTest {
         fixture.service.create(new MaintenanceOrderRequest("Preventive T2", null, MaintenanceOrderType.PREVENTIVE, null,
                 section.getId(), null, teamA.getId(), null, null));
         assertEquals("equipo.jefe", fixture.savedOrder().getAssignedUser());
+        userOf(fixture.people, "yossi");
         OrderFixture explicit = new OrderFixture();
+        userOf(explicit.people, "yossi");
         when(explicit.lookups.enabledAsset(section.getId())).thenReturn(section);
         when(explicit.lookups.team(teamA.getId())).thenReturn(teamA);
         explicit.service.create(new MaintenanceOrderRequest("Preventive T2", null, MaintenanceOrderType.PREVENTIVE, null,
@@ -1649,9 +1654,29 @@ class BusinessLayerTest {
         fixture.service.update(draft.getId(), new MaintenanceOrderUpdateRequest(null, null, null, null, teamA.getId(),
                 null, null, null, null, null, null, null, null, null));
         assertEquals("yossi", draft.getAssignedUser(), "un usuario que no era el jefe anterior se queda");
-        fixture.service.update(draft.getId(), new MaintenanceOrderUpdateRequest(null, null, null, null, local.getId(),
+        assertThrows(TeamOfResourcesException.class, () -> fixture.service.update(draft.getId(),
+                new MaintenanceOrderUpdateRequest(null, null, null, null, local.getId(), null, null, null, null, null, null, null, null, null)),
+                "un equipo local de antes no recibe ordenes nuevas");
+        assertSame(teamA, draft.getTeam());
+        assertEquals("yossi", draft.getAssignedUser());
+        // La orden que ya lo llevaba lo sigue llevando: el PUT lo manda de vuelta y no es una eleccion, ni tiene jefe que poner.
+        draft.setTeam(local);
+        fixture.service.update(draft.getId(), new MaintenanceOrderUpdateRequest(null, "still the old team", null, null, local.getId(),
                 null, null, null, null, null, null, null, null, null));
+        assertSame(local, draft.getTeam());
         assertEquals("yossi", draft.getAssignedUser(), "un equipo local no tiene jefe que poner");
+
+        // Un usuario que se da y no es el de una persona activa de mto-resources es un 400 sobre assignedUser;
+        // el que la orden ya tenia no se vuelve a mirar.
+        ValidationException stranger = assertThrows(ValidationException.class, () -> fixture.service.update(draft.getId(),
+                new MaintenanceOrderUpdateRequest(null, null, null, null, null, "nadie", null, null, null, null, null, null, null, null)));
+        assertTrue(stranger.getMessage().startsWith("assignedUser"), stranger.getMessage());
+        draft.setAssignedUser("de.antes");
+        fixture.service.update(draft.getId(), new MaintenanceOrderUpdateRequest(null, null, null, null, null, "de.antes", null, null, null,
+                null, null, null, null, null));
+        assertEquals("de.antes", draft.getAssignedUser());
+        assertThrows(ValidationException.class, () -> explicit.service.create(new MaintenanceOrderRequest("Preventive T2", null,
+                MaintenanceOrderType.PREVENTIVE, null, section.getId(), null, teamA.getId(), "nadie", null)));
 
         // Asignar a un equipo de mto-resources sin usuario: su jefe, y con el va el aviso de la orden asignada.
         MaintenanceOrder planned = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.PLANNED);
@@ -1664,6 +1689,9 @@ class BusinessLayerTest {
         assertEquals("equipo.jefe", planned.getAssignedUser());
         fixture.service.assign(planned.getId(), new AssignOrderRequest(teamB.getId(), "yossi", null));
         assertEquals("yossi", planned.getAssignedUser(), "una persona elegida en el dialogo gana");
+        assertThrows(ValidationException.class, () -> fixture.service.assign(planned.getId(), new AssignOrderRequest(null, "nadie", null)));
+        assertThrows(TeamOfResourcesException.class, () -> fixture.service.assign(planned.getId(), new AssignOrderRequest(local.getId(), null, null)));
+        assertSame(teamB, planned.getTeam());
 
         // Un jefe sin usuario de Keycloak no pone nada.
         ReflectionTestUtils.setField(leaderA, "username", null);
@@ -2180,7 +2208,8 @@ class BusinessLayerTest {
     @Test
     void creatingAShiftInheritsTheTeamBaseAndVehicleAndValidatesWindowRangeAndDisconnectors() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceTeam team = team("A");
+        MaintenanceTeam team = resourcesTeam("A");
+        team.setBaseName("Rishpon");
         CatenaryAsset disconnector = disconnector("HSA-NS5");
         CatenaryAsset profile = profile("12-2.27", "12847.990");
         when(fixture.lookups.team(team.getId())).thenReturn(team);
@@ -2195,6 +2224,10 @@ class BusinessLayerTest {
         MaintenanceShift saved = fixture.savedShift();
         assertEquals("SH-000001", saved.getCode());
         assertEquals("Rishpon", saved.getBaseName(), "Base and vehicle default to the team's");
+        MaintenanceTeam local = team("L");
+        when(fixture.lookups.team(local.getId())).thenReturn(local);
+        assertThrows(TeamOfResourcesException.class, () -> fixture.service.create(shiftRequest(local.getId(), disconnector.getId(), start, end,
+                "12847.990", "14078.090")), "A local team of before takes no new shifts");
         assertEquals("Vehicle A", saved.getVehicle());
         assertEquals(Set.of(disconnector.getId()), saved.getBlockingDisconnectorIds());
         assertEquals(ShiftStatus.PLANNED, saved.getStatus());
@@ -2210,7 +2243,7 @@ class BusinessLayerTest {
     @Test
     void aShiftStartsOnlyFromPlannedAndCancellingReturnsItsOpenTasksToTheOrderQueue() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceShift shift = shift(2L, PossessionType.PARTIAL, ShiftStatus.PLANNED);
+        MaintenanceShift shift = withCrew(shift(2L, PossessionType.PARTIAL, ShiftStatus.PLANNED));
         when(fixture.lookups.shift(shift.getId())).thenReturn(shift);
         Instant actualStart = Instant.parse("2026-01-27T21:10:00Z");
         Instant cutoff = Instant.parse("2026-01-27T23:40:00Z");
@@ -2416,61 +2449,109 @@ class BusinessLayerTest {
     // ------------------------------------------------------------------ teams
 
     @Test
-    void teamCodesAreNormalisedAndMustBeUnique() {
+    void teamsAreNoLongerCreatedOrChangedHereTheyComeFromMtoResources() {
         TeamFixture fixture = new TeamFixture();
-        when(fixture.repository.existsByCode("C")).thenReturn(true);
+        MaintenanceTeam local = team("D");
+        MaintenanceTeam synced = resourcesTeam("A");
+        when(fixture.lookups.team(local.getId())).thenReturn(local);
+        when(fixture.lookups.team(synced.getId())).thenReturn(synced);
 
-        assertThrows(DuplicateCodeException.class, () -> fixture.service.create(new MaintenanceTeamRequest(" c ", "Team C", null, null, null, null)));
-        fixture.service.create(new MaintenanceTeamRequest(" d ", " Team D ", "Herzliya", "Vehicle D", null, Set.of(6L)));
+        TeamOfResourcesException created = assertThrows(TeamOfResourcesException.class,
+                () -> fixture.service.create(new MaintenanceTeamRequest(" d ", " Team D ", "Herzliya", "Vehicle D", null, Set.of(6L))));
+        assertTrue(created.getMessage().contains("Recursos > Organigrama"), created.getMessage());
 
-        ArgumentCaptor<MaintenanceTeam> captor = ArgumentCaptor.forClass(MaintenanceTeam.class);
-        verify(fixture.repository).save(captor.capture());
-        MaintenanceTeam saved = captor.getValue();
-        assertEquals("D", saved.getCode());
-        assertEquals("Team D", saved.getName());
-        assertTrue(saved.getActive(), "Active unless told otherwise");
-        assertEquals(Set.of(6L), saved.getExecutionPackageIds());
+        // Ni el local de antes ni el sincronizado: los dos se cambian alli.
+        TeamOfResourcesException ofLocal = assertThrows(TeamOfResourcesException.class, () -> fixture.service.update(local.getId(),
+                new MaintenanceTeamRequest("d", "Team D bis", null, null, false, Set.of(7L, 8L))));
+        assertTrue(ofLocal.getMessage().contains("Recursos > Organigrama"), ofLocal.getMessage());
+        assertThrows(TeamOfResourcesException.class, () -> fixture.service.update(synced.getId(),
+                new MaintenanceTeamRequest("A", "Renamed", null, null, null, null)));
 
-        ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
-        when(fixture.repository.findForUpdateById(saved.getId())).thenReturn(Optional.of(saved));
-        assertThrows(DuplicateCodeException.class, () -> fixture.service.update(saved.getId(), new MaintenanceTeamRequest("C", "Team C", null, null, null, null)));
-        fixture.service.update(saved.getId(), new MaintenanceTeamRequest("d", "Team D bis", null, null, false, Set.of(7L, 8L)));
-
-        assertEquals("D", saved.getCode(), "Keeping its own code is not a duplicate");
-        assertEquals("Team D bis", saved.getName());
-        assertFalse(saved.getActive());
-        assertEquals(Set.of(7L, 8L), saved.getExecutionPackageIds());
+        assertEquals("Team D", local.getName());
+        assertTrue(local.getActive());
+        assertEquals("Team A", synced.getName());
+        verify(fixture.repository, never()).save(any());
+        UUID unknown = UUID.randomUUID();
+        when(fixture.lookups.team(unknown)).thenThrow(new NotFoundException("Maintenance team", unknown));
+        assertThrows(NotFoundException.class, () -> fixture.service.update(unknown, new MaintenanceTeamRequest("Z", "Z", null, null, null, null)));
     }
 
     @Test
-    void aTeamOfMtoResourcesIsNotEditedHere() {
-        TeamFixture fixture = new TeamFixture();
-        MaintenanceTeam synced = team("A");
-        ReflectionTestUtils.setField(synced, "sourceService", "mto-resources");
-        ReflectionTestUtils.setField(synced, "sourceEntityId", UUID.randomUUID());
-        // Leido con su fila bloqueada: lo que se ve es lo que adopto el evento, si llego antes.
-        when(fixture.repository.findForUpdateById(synced.getId())).thenReturn(Optional.of(synced));
+    void aTeamIsReadWithItsVehiclesOfMtoResourcesInOneQuery() {
+        MaintenanceTeamRepository repository = mock(MaintenanceTeamRepository.class);
+        MaintenanceLookups lookups = mock(MaintenanceLookups.class);
+        MaintenanceTeamMapper mapper = mock(MaintenanceTeamMapper.class);
+        MaintenanceTeamServiceImpl service = new MaintenanceTeamServiceImpl(repository, mapper, lookups);
+        MaintenanceTeam synced = resourcesTeam("A");
+        MaintenanceTeam local = team("L");
+        UUID main = UUID.randomUUID();
+        UUID van = UUID.randomUUID();
+        when(repository.findAll()).thenReturn(List.of(synced, local));
+        MaintenanceTeamRepository.TeamVehicleRow first = teamVehicleRow(synced.getId(), main, "RR-07", true);
+        MaintenanceTeamRepository.TeamVehicleRow second = teamVehicleRow(synced.getId(), van, "VAN-02", false);
+        when(repository.findVehicles(List.of(synced.getId(), local.getId()))).thenReturn(List.of(first, second));
 
-        assertThrows(SynchronizedTeamException.class, () -> fixture.service.update(synced.getId(),
-                new MaintenanceTeamRequest("A", "Renamed", null, null, null, null)));
-        assertEquals("Team A", synced.getName());
-        verify(fixture.lookups, never()).team(any());
-        UUID unknown = UUID.randomUUID();
-        assertThrows(NotFoundException.class, () -> fixture.service.update(unknown, new MaintenanceTeamRequest("Z", "Z", null, null, null, null)));
+        service.findAll();
+
+        verify(mapper).toResponse(synced, List.of(new TeamVehicleResponse(main, "RR-07", true), new TeamVehicleResponse(van, "VAN-02", false)));
+        verify(mapper).toResponse(local, List.of());
+        verify(repository, times(1)).findVehicles(any());
+    }
+
+    @Test
+    void onlyAnActiveTeamOfMtoResourcesTakesNewOrdersAndShifts() {
+        MaintenanceTeamRepository teams = mock(MaintenanceTeamRepository.class);
+        CrewPersonRepository people = mock(CrewPersonRepository.class);
+        MaintenanceLookups lookups = new MaintenanceLookups(mock(CatenaryAssetRepository.class), mock(MaintenanceOrderRepository.class),
+                mock(MaintenanceShiftRepository.class), teams, mock(MaintenanceTaskTypeRepository.class), mock(InspectionTemplateRepository.class),
+                people);
+        MaintenanceTeam local = team("L");
+        MaintenanceTeam synced = resourcesTeam("A");
+        MaintenanceTeam retired = resourcesTeam("R");
+        retired.setActive(false);
+        when(teams.findById(local.getId())).thenReturn(Optional.of(local));
+        when(teams.findById(synced.getId())).thenReturn(Optional.of(synced));
+        when(teams.findById(retired.getId())).thenReturn(Optional.of(retired));
+
+        assertSame(synced, lookups.assignableTeam(synced.getId(), null));
+        TeamOfResourcesException ofLocal = assertThrows(TeamOfResourcesException.class, () -> lookups.assignableTeam(local.getId(), null));
+        assertTrue(ofLocal.getMessage().contains("Recursos > Organigrama"), ofLocal.getMessage());
+        assertThrows(TeamOfResourcesException.class, () -> lookups.assignableTeam(retired.getId(), synced));
+        assertThrows(NotFoundException.class, () -> lookups.assignableTeam(UUID.randomUUID(), null));
+        // El que la orden o el turno ya llevaba no se elige otra vez: un PUT lo manda de vuelta.
+        assertSame(local, lookups.assignableTeam(local.getId(), local));
+        assertSame(retired, lookups.assignableTeam(retired.getId(), retired));
+
+        // El usuario dado expresamente es el de una persona activa, sin distinguir mayusculas y como ella lo lleva.
+        CrewPerson person = userOf(people, "Equipo.Jefe");
+        when(people.findByUsername("equipo.jefe")).thenReturn(Optional.of(person));
+        CrewPerson gone = crewPerson("WORKER");
+        ReflectionTestUtils.setField(gone, "username", "antiguo");
+        ReflectionTestUtils.setField(gone, "active", false);
+        when(people.findByUsername("antiguo")).thenReturn(Optional.of(gone));
+        when(people.findByUsername("nadie")).thenReturn(Optional.empty());
+
+        assertEquals("Equipo.Jefe", lookups.assignableUser(" equipo.jefe "));
+        ValidationException unknown = assertThrows(ValidationException.class, () -> lookups.assignableUser("nadie"));
+        assertTrue(unknown.getMessage().startsWith("assignedUser"), unknown.getMessage());
+        assertThrows(ValidationException.class, () -> lookups.assignableUser("antiguo"));
     }
 
     // ------------------------------------------------------------ shift crew
 
     @Test
-    void aShiftOfASynchronizedTeamCopiesItsLeaderSupervisorLinemenAndDefaultVehicle() {
+    void aShiftOfASynchronizedTeamCopiesItsLeaderSupervisorLinemenAndAllItsVehicles() {
         ShiftFixture fixture = new ShiftFixture();
         CrewPerson leader = crewPerson("TEAM_LEADER");
         CrewPerson supervisor = crewPerson("SUPERVISOR");
         FleetVehicle towerCar = fleetVehicle("RAIL_ONLY", true, false, 8);
         MaintenanceTeam team = syncedTeam(leader, supervisor, towerCar, crewPerson("WORKER"), crewPerson("WORKER"), crewPerson("WORKER"));
+        FleetVehicle van = fleetVehicle("ROAD_ONLY", true, false, 5);
         when(fixture.lookups.team(team.getId())).thenReturn(team);
-        when(fixture.vehicles.existsById(towerCar.getId())).thenReturn(true);
+        // Todos los del equipo que ya llegaron de mto-resources, no solo el principal.
+        when(fixture.teams.findKnownVehicleIds(team.getId())).thenReturn(List.of(towerCar.getId(), van.getId()));
         when(fixture.vehicles.findById(towerCar.getId())).thenReturn(Optional.of(towerCar));
+        when(fixture.vehicles.findById(van.getId())).thenReturn(Optional.of(van));
         when(fixture.codeGenerator.nextShiftCode()).thenReturn("SH-000100");
 
         fixture.service.create(new MaintenanceShiftRequest(LocalDate.now(), team.getId(), null, null, PossessionType.FULL, null, null,
@@ -2480,8 +2561,23 @@ class BusinessLayerTest {
         assertEquals(leader, saved.getTeamLeader());
         assertEquals(supervisor, saved.getSupervisor());
         assertEquals(3, saved.getLinemen().size());
-        assertEquals(List.of(towerCar.getId()), saved.getVehicles().stream().map(vehicle -> vehicle.getVehicle().getId()).toList());
+        assertEquals(Set.of(towerCar.getId(), van.getId()),
+                saved.getVehicles().stream().map(vehicle -> vehicle.getVehicle().getId()).collect(Collectors.toSet()));
         assertNull(saved.getBaseName(), "A synchronized team has no base");
+
+        // Los vehiculos que dice la peticion ganan a los del equipo, y un equipo local de antes no recibe turnos nuevos.
+        ShiftFixture explicit = new ShiftFixture();
+        when(explicit.lookups.team(team.getId())).thenReturn(team);
+        when(explicit.vehicles.findById(van.getId())).thenReturn(Optional.of(van));
+        when(explicit.codeGenerator.nextShiftCode()).thenReturn("SH-000101");
+        explicit.service.create(new MaintenanceShiftRequest(LocalDate.now(), team.getId(), null, null, PossessionType.FULL, null, null,
+                null, null, null, null, Set.of(2L), null, null, null, null, null, Set.of(van.getId()), null, null, null, null));
+        assertEquals(List.of(van.getId()), explicit.savedShift().getVehicles().stream().map(vehicle -> vehicle.getVehicle().getId()).toList());
+        verify(explicit.teams, never()).findKnownVehicleIds(any());
+        MaintenanceTeam local = team("L");
+        when(explicit.lookups.team(local.getId())).thenReturn(local);
+        assertThrows(TeamOfResourcesException.class, () -> explicit.service.create(new MaintenanceShiftRequest(LocalDate.now(), local.getId(),
+                null, null, PossessionType.FULL, null, null, null, null, null, null, Set.of(2L), null, null, null, null, null)));
     }
 
     @Test
@@ -2517,15 +2613,27 @@ class BusinessLayerTest {
     }
 
     @Test
-    void aShiftOfALocalTeamWithoutCrewStartsAsBefore() {
+    void aShiftWithoutACrewDoesNotStartAndOneAlreadyInProgressGoesOn() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceShift shift = shift(2L, PossessionType.FULL, ShiftStatus.PLANNED);
-        shift.setTeam(team("B"));
-        when(fixture.lookups.shift(shift.getId())).thenReturn(shift);
+        MaintenanceShift ofLocalTeam = shift(2L, PossessionType.FULL, ShiftStatus.PLANNED);
+        ofLocalTeam.setTeam(team("B"));
+        MaintenanceShift withoutTeam = shift(3L, PossessionType.FULL, ShiftStatus.PLANNED);
+        for (MaintenanceShift shift : List.of(ofLocalTeam, withoutTeam)) {
+            when(fixture.lookups.shift(shift.getId())).thenReturn(shift);
 
-        fixture.service.start(shift.getId(), new StartShiftRequest(null, null));
+            ShiftException refused = assertThrows(ShiftException.class, () -> fixture.service.start(shift.getId(), new StartShiftRequest(null, null)));
 
-        assertEquals(ShiftStatus.IN_PROGRESS, shift.getStatus());
+            assertTrue(refused.getMessage().contains("team leader"), refused.getMessage());
+            assertEquals(ShiftStatus.PLANNED, shift.getStatus());
+        }
+        assertTrue(fixture.events.published.isEmpty());
+
+        // El que se inicio sin dotacion antes de esta regla sigue: se modifica y se cierra como estaba.
+        MaintenanceShift before = shift(4L, PossessionType.FULL, ShiftStatus.IN_PROGRESS);
+        before.setTeam(team("B"));
+        when(fixture.lookups.shift(before.getId())).thenReturn(before);
+        fixture.service.update(before.getId(), observations("checked"));
+        assertEquals("checked", before.getObservations());
     }
 
     @Test
@@ -2545,7 +2653,7 @@ class BusinessLayerTest {
     @Test
     void anInstrumentInAnotherOpenShiftOfTheSameNightIsRefused() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceShift shift = shift(2L, PossessionType.FULL, ShiftStatus.PLANNED);
+        MaintenanceShift shift = withCrew(shift(2L, PossessionType.FULL, ShiftStatus.PLANNED));
         MaintenanceInstrument detector = instrument("VD-02", true, LocalDate.now().plusMonths(3));
         shift.getInstruments().add(detector);
         when(fixture.lookups.shift(shift.getId())).thenReturn(shift);
@@ -3000,7 +3108,7 @@ class BusinessLayerTest {
     @Test
     void theShiftEventsCarryTheInstrumentsByCodeAfterEverythingElse() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceShift shift = shift(2L, PossessionType.FULL, ShiftStatus.PLANNED);
+        MaintenanceShift shift = withCrew(shift(2L, PossessionType.FULL, ShiftStatus.PLANNED));
         MaintenanceInstrument detector = instrument("VD-02", true, null);
         MaintenanceInstrument pole = instrument("EP-07", true, LocalDate.now().plusMonths(3));
         shift.getInstruments().add(detector);
@@ -3556,7 +3664,7 @@ class BusinessLayerTest {
         MaintenanceTaskTypeRepository taskTypeRepository = mock(MaintenanceTaskTypeRepository.class);
         CatenaryAssetRepository assetRepository = mock(CatenaryAssetRepository.class);
         MaintenanceLookups lookups = new MaintenanceLookups(assetRepository, mock(MaintenanceOrderRepository.class), mock(MaintenanceShiftRepository.class),
-                mock(MaintenanceTeamRepository.class), taskTypeRepository, mock(InspectionTemplateRepository.class));
+                mock(MaintenanceTeamRepository.class), taskTypeRepository, mock(InspectionTemplateRepository.class), mock(CrewPersonRepository.class));
         when(taskTypeRepository.findByCodeIn(List.of("RG-12", "RG-01"))).thenReturn(new ArrayList<>(taskTypes("RG-01", "RG-12")));
         when(taskTypeRepository.findByCodeIn(List.of("RG-01", "RG-99"))).thenReturn(new ArrayList<>(taskTypes("RG-01")));
 
@@ -5176,7 +5284,7 @@ class BusinessLayerTest {
     @Test
     void startingAndClosingAShiftPublishTheirEvents() {
         ShiftFixture fixture = new ShiftFixture();
-        MaintenanceShift shift = shift(2L, PossessionType.PARTIAL, ShiftStatus.PLANNED);
+        MaintenanceShift shift = withCrew(shift(2L, PossessionType.PARTIAL, ShiftStatus.PLANNED));
         when(fixture.lookups.shift(shift.getId())).thenReturn(shift);
         Instant actualStart = Instant.parse("2026-01-27T21:10:00Z");
 
@@ -5553,6 +5661,7 @@ class BusinessLayerTest {
         final CrewPersonRepository people = mock(CrewPersonRepository.class);
         final FleetVehicleRepository vehicles = mock(FleetVehicleRepository.class);
         final MaintenanceInstrumentRepository instruments = mock(MaintenanceInstrumentRepository.class);
+        final MaintenanceTeamRepository teams = mock(MaintenanceTeamRepository.class);
         final RecordingEventPublisher events = new RecordingEventPublisher();
         final MaintenanceShiftMapper mapper = mock(MaintenanceShiftMapper.class);
         final EntityAuditService auditService = mock(EntityAuditService.class);
@@ -5560,6 +5669,7 @@ class BusinessLayerTest {
 
         ShiftFixture() {
             when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            realTeamRules(lookups, people);
             CatenaryAssetMapper assetMapper = mock(CatenaryAssetMapper.class);
             when(assetMapper.toSummary(any())).thenAnswer(invocation -> {
                 CatenaryAsset asset = invocation.getArgument(0);
@@ -5569,7 +5679,7 @@ class BusinessLayerTest {
             });
             service = new MaintenanceShiftServiceImpl(repository, taskRepository, defectRepository, materialRepository, inspectionRepository,
                     mapper, assetMapper, lookups, codeGenerator, auditService, events,
-                    new ShiftCrew(people, vehicles, repository, instruments, new ShiftProperties(Duration.ofHours(12))), scopeMocks.scope());
+                    new ShiftCrew(people, vehicles, repository, instruments, teams, new ShiftProperties(Duration.ofHours(12))), scopeMocks.scope());
         }
 
         MaintenanceShift savedShift() {
@@ -5577,6 +5687,17 @@ class BusinessLayerTest {
             verify(repository).save(captor.capture());
             return captor.getValue();
         }
+    }
+
+    /**
+     * Las reglas de verdad de {@link MaintenanceLookups} sobre un equipo y un usuario que se dan a una orden
+     * o a un turno, en un fixture que lo simula: el equipo sale del {@code lookups.team(id)} que cada test
+     * prepara y la persona, de {@code people}.
+     */
+    private static void realTeamRules(MaintenanceLookups lookups, CrewPersonRepository people) {
+        ReflectionTestUtils.setField(lookups, "personRepository", people);
+        when(lookups.assignableTeam(any(), any())).thenCallRealMethod();
+        when(lookups.assignableUser(any())).thenCallRealMethod();
     }
 
     private static final class OrderFixture {
@@ -5590,10 +5711,12 @@ class BusinessLayerTest {
         final StatusHistoryService history = mock(StatusHistoryService.class);
         final WorkloadEstimator workloadEstimator = mock(WorkloadEstimator.class);
         final MaterialStockSynchronizer stock = mock(MaterialStockSynchronizer.class);
+        final CrewPersonRepository people = mock(CrewPersonRepository.class);
         final MaintenanceOrderServiceImpl service;
 
         OrderFixture() {
             when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            realTeamRules(lookups, people);
             when(assetRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
             when(workloadEstimator.estimate(any(MaintenanceOrder.class))).thenReturn(WorkloadEstimate.ofMinutes(BigDecimal.ZERO));
             service = new MaintenanceOrderServiceImpl(repository, assetRepository, defectRepository, inspectionRepository,
@@ -6032,16 +6155,47 @@ class BusinessLayerTest {
                 null, null, null, null, null, null, instrumentIds, null);
     }
 
-    private static MaintenanceTeam syncedTeam(CrewPerson leader, CrewPerson supervisor, FleetVehicle defaultVehicle, CrewPerson... members) {
-        MaintenanceTeam team = team("A");
+    private static MaintenanceTeamRepository.TeamVehicleRow teamVehicleRow(UUID teamId, UUID vehicleId, String code, boolean main) {
+        MaintenanceTeamRepository.TeamVehicleRow row = mock(MaintenanceTeamRepository.TeamVehicleRow.class);
+        when(row.getTeamId()).thenReturn(teamId);
+        when(row.getVehicleId()).thenReturn(vehicleId);
+        when(row.getCode()).thenReturn(code);
+        when(row.getMain()).thenReturn(main);
+        return row;
+    }
+
+    /** Un equipo de mto-resources con ese codigo, todavia sin nadie: el unico que recibe ordenes y turnos nuevos. */
+    private static MaintenanceTeam resourcesTeam(String code) {
+        MaintenanceTeam team = team(code);
         team.setBaseName(null);
         ReflectionTestUtils.setField(team, "sourceService", "mto-resources");
         ReflectionTestUtils.setField(team, "sourceEntityId", UUID.randomUUID());
+        return team;
+    }
+
+    /** Una persona activa de mto-resources con ese usuario, a la que se puede asignar una orden. */
+    private static CrewPerson userOf(CrewPersonRepository people, String username) {
+        CrewPerson person = crewPerson("WORKER");
+        ReflectionTestUtils.setField(person, "username", username);
+        when(people.findByUsername(username)).thenReturn(Optional.of(person));
+        return person;
+    }
+
+    private static MaintenanceTeam syncedTeam(CrewPerson leader, CrewPerson supervisor, FleetVehicle defaultVehicle, CrewPerson... members) {
+        MaintenanceTeam team = resourcesTeam("A");
         ReflectionTestUtils.setField(team, "leader", leader);
         ReflectionTestUtils.setField(team, "supervisor", supervisor);
         ReflectionTestUtils.setField(team, "defaultVehicleId", defaultVehicle.getId());
         team.getMembers().addAll(List.of(members));
         return team;
+    }
+
+    /** La dotacion minima para iniciarse: un jefe y dos linemen de mto-resources. Un turno ya no empieza sin ella. */
+    private static MaintenanceShift withCrew(MaintenanceShift shift) {
+        shift.setTeamLeader(crewPerson("TEAM_LEADER"));
+        shift.getLinemen().add(crewPerson("WORKER"));
+        shift.getLinemen().add(crewPerson("WORKER"));
+        return shift;
     }
 
     /** Un turno planificado con su jefe (o sin el) y tantos linemen. */

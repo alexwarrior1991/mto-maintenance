@@ -27,9 +27,10 @@ PATCH           /task-types/{code}            only requiredEquipment (merge-patc
                                               empties it); maintenance-supervise on top of maintenance-write
 GET/POST        /teams        GET/PUT /teams/{id}
                                               synchronizedFromResources, sourceEntityId (its unit in mto-resources), leader,
-                                              supervisor, members (linemen, by code), defaultVehicleId, executionPackageIds; a
-                                              synchronized team has no baseName and its vehicle is the code of its default
-                                              vehicle; PUT on one is 409 TEA-001
+                                              supervisor, members (linemen, by code), defaultVehicleId, vehicles [{id, code,
+                                              main}] (V30), executionPackageIds; a synchronized team has no baseName and its
+                                              vehicle is the code of its main vehicle. POST and PUT are always 409 TEA-001:
+                                              teams are created and changed in mto-resources (Recursos > Organigrama)
 
 GET/POST        /shifts                       date, dateFrom, dateTo, teamId, trackId, executionPackageId, status, possessionType
                                               trackId can be repeated (?trackId=12&trackId=13): the shifts working on any of
@@ -196,7 +197,7 @@ vehicles" and "Qualifications and expiries"):
 ```
 
 With a synchronized team, what `POST` does not say is copied from the team (leader, supervisor,
-linemen, default vehicle); instruments are never copied, a team has none. A `PATCH` may empty the
+linemen, and all its vehicles that have arrived, `V30`); instruments are never copied, a team has none. A `PATCH` may empty the
 five (`null` in `application/merge-patch+json`; a `PUT` without the key leaves the set as it is);
 emptying `teamLeaderPersonId` while the shift has linemen is 400 `VAL-001` (replace it instead). An
 unknown person, vehicle or instrument (one that has not arrived from `mto-resources` yet) is 404
@@ -463,7 +464,7 @@ deactivated it last.
 | 409 `TRN-001` | Invalid transition |
 | 409 `AST-001` | Disabled asset; changing a field of a synchronized asset that only `mto-configuration` changes (sending it with the value it already has is accepted); `enabled=true` on an asset disabled at the source |
 | 409 `SHF-001` | Shift rule (no shift in progress on the track, partial possession, diverted track), also when changing the tracks or the possession of a shift would leave one of its open tasks outside them, and an inspection recorded, or a defect resolved (`resolvedInShiftId`), in a shift that is not in progress or closed, or that does not work on its asset's track nor on the one it connects with; a crew or vehicle rule (more than 6 linemen, the leader among them or a `WORKER`, someone deactivated, a vehicle not available or needing a tow, not enough seats, a vehicle, a person or an instrument in another open shift of the same date, starting or changing a shift in progress without a leader and 2 to 6 linemen), something expired at the shift's date (a qualification of its crew, a document of its vehicles, the calibration of its instruments) or an instrument retired, someone or a vehicle not available at the shift's date, less than the minimum rest between two nights of the leader or a lineman, starting or changing a shift in progress without a different qualified driver for each self-propelled vehicle that requires one, a task worked in a shift that does not carry the equipment its types require (or a change of the shift that takes it away), and a rail-only vehicle left by description only on close |
-| 409 `TEA-001` | `PUT /teams/{id}` of a team synchronized from `mto-resources`: it is changed there |
+| 409 `TEA-001` | `POST /teams` and `PUT /teams/{id}` (teams are created and changed in `mto-resources`); giving an order or a shift (create, `assign`, a team change) a local team of before or a team deactivated there |
 | 409 `MAT-001` | Over-consumption (also taking `allowOverConsumption` off a line consumed above plan), duplicated line, `FAILED` or `REJECTED` line without `force`, changing or removing a consumed line, removing a line of a completed or cancelled order; while a line has a request to stock without an answer (`stockRequestInDoubt`), changing its planned or consumed quantity, changing the order's `stockProjectId`, or removing it with an output in doubt |
 | 409 `STK-001` | `mto-stock` has not enough stock, on an explicit `sync` (the line stays `REJECTED` with the reason) |
 | 409 `<AGG>-409` | Duplicated code |
