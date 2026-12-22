@@ -95,16 +95,22 @@ class MaintenanceLookups {
     }
 
     /**
-     * El usuario al que se asigna una orden cuando se da expresamente: el de una persona activa de
-     * mto-resources, sin distinguir mayusculas como Keycloak, y tal como ella lo lleva. Si no, 400.
+     * El usuario al que se asigna una orden o una tarea cuando se da expresamente: el de una persona activa
+     * de mto-resources, sin distinguir mayusculas como Keycloak, y tal como ella lo lleva. Si no, 400. Tampoco
+     * vale el de una persona cuyo usuario esta desactivado en Keycloak ({@code userEnabled} a {@code false}:
+     * no puede entrar, asi que no veria lo que se le asigna); si no se sabe ({@code null}), vale.
      */
     String assignableUser(String assignedUser) {
         String username = assignedUser.trim();
-        return personRepository.findByUsername(username)
-                .filter(person -> Boolean.TRUE.equals(person.getActive()))
-                .map(CrewPerson::getUsername)
+        CrewPerson person = personRepository.findByUsername(username)
+                .filter(found -> Boolean.TRUE.equals(found.getActive()))
                 .orElseThrow(() -> new ValidationException("assignedUser: " + username + " is not the user of an active person of "
                         + "mto-resources (Recursos > Personal)"));
+        if (Boolean.FALSE.equals(person.getUserEnabled())) {
+            throw new ValidationException("assignedUser: the user " + person.getUsername() + " of " + person.getCode()
+                    + " is disabled in Keycloak (Usuarios): it cannot sign in");
+        }
+        return person.getUsername();
     }
 
     Optional<InspectionTemplate> activeTemplate(CatenaryAsset asset) {

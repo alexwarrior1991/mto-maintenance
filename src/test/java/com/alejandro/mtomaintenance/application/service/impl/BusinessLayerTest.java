@@ -1233,6 +1233,24 @@ class BusinessLayerTest {
     }
 
     @Test
+    void thePersonGivenToATaskIsTheUserOfAnActivePersonAndTheOneItAlreadyHadIsNotAskedAgain() {
+        TaskFixture fixture = new TaskFixture();
+        MaintenanceOrder order = order(MaintenanceOrderType.CORRECTIVE, MaintenanceOrderStatus.DRAFT);
+        when(fixture.lookups.order(order.getId())).thenReturn(order);
+        when(fixture.lookups.assignableUser("Yossi")).thenReturn("yossi");
+        when(fixture.lookups.assignableUser("nadie")).thenThrow(new ValidationException("assignedUser: nadie is not the user"));
+
+        // Al crearla: como la lleva la persona; una que no vale, 400 y nada guardado; sin persona no se pregunta.
+        fixture.service.create(order.getId(), new MaintenanceTaskRequest("By hand", null, "Yossi", null, null));
+        assertEquals("yossi", fixture.savedTask().getAssignedUser());
+        ValidationException refused = assertThrows(ValidationException.class,
+                () -> fixture.service.create(order.getId(), new MaintenanceTaskRequest("By hand", null, "nadie", null, null)));
+        assertTrue(refused.getMessage().startsWith("assignedUser"), refused.getMessage());
+        fixture.service.create(order.getId(), new MaintenanceTaskRequest("By hand", null, null, null, null));
+        verify(fixture.lookups, never()).assignableUser(null);
+    }
+
+    @Test
     void aGeneratedTaskOnAnotherTrackOfThePackageIsWorkedFromAShiftOfItsOwnTrack() {
         MaintenanceOrder order = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.IN_PROGRESS);
         MaintenanceTask task = task(order, MaintenanceTaskStatus.PENDING);
@@ -2535,6 +2553,16 @@ class BusinessLayerTest {
         ValidationException unknown = assertThrows(ValidationException.class, () -> lookups.assignableUser("nadie"));
         assertTrue(unknown.getMessage().startsWith("assignedUser"), unknown.getMessage());
         assertThrows(ValidationException.class, () -> lookups.assignableUser("antiguo"));
+
+        // Una persona cuyo usuario esta desactivado en Keycloak no puede entrar: tampoco se le asigna. Sin saberlo, vale.
+        CrewPerson locked = userOf(people, "Sin.Acceso");
+        ReflectionTestUtils.setField(locked, "userEnabled", false);
+        when(people.findByUsername("sin.acceso")).thenReturn(Optional.of(locked));
+        ValidationException disabled = assertThrows(ValidationException.class, () -> lookups.assignableUser("sin.acceso"));
+        assertTrue(disabled.getMessage().startsWith("assignedUser: the user Sin.Acceso"), disabled.getMessage());
+        assertTrue(disabled.getMessage().contains("disabled in Keycloak"), disabled.getMessage());
+        ReflectionTestUtils.setField(locked, "userEnabled", null);
+        assertEquals("Sin.Acceso", lookups.assignableUser("sin.acceso"));
     }
 
     // ------------------------------------------------------------ shift crew
@@ -3581,6 +3609,7 @@ class BusinessLayerTest {
         when(fixture.lookups.taskTypes(List.of("RG-01"))).thenReturn(taskTypes("RG-01"));
 
         fixture.service.updateCheckItem(order.getId(), task.getId(), item.getId(), new CheckItemUpdateRequest(new BigDecimal("5200"), null, null, CheckItemResult.OK, null, null));
+        when(fixture.lookups.assignableUser("dana")).thenReturn("dana");
         fixture.service.update(order.getId(), task.getId(), new MaintenanceTaskUpdateRequest(" Pole 12-2.27 ", "dana", List.of("RG-01"), null, "bird nest", List.of("nest.jpg"), null));
 
         assertEquals(CheckItemResult.OK, item.getItemResult());

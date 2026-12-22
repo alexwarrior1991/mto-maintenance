@@ -166,7 +166,9 @@ An order of a synchronized team left without a user goes to the username of its 
 (`fillLeader`, at creation, `assign` and a team change; an explicit user wins), and an `assignedUser`
 given explicitly from now on is the username of an active `crew_person`
 (`MaintenanceLookups.assignableUser`, without case; 400 `VAL-001` naming `assignedUser`; the one the
-order already has is not checked again).
+order already has is not checked again); the same for the `assignedUser` of a task at its creation and its
+`PATCH`, never at `start`, which says who did it; a person whose Keycloak user is disabled, `user_enabled`
+false, is refused too, an unknown one is not).
 Tasks are executed inside a `MaintenanceShift` (team, night window, possession `PARTIAL`/`FULL`, one
 or more tracks) with its crew and vehicles of `mto-resources` (`V20`, copied from a synchronized team
 when not given: leader, supervisor, linemen and all its vehicles that have arrived). `ShiftCrew` keeps them in rule, 409 `SHF-001`: at most 6 linemen, the leader not

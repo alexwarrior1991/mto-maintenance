@@ -156,7 +156,7 @@ class MaintenanceTaskServiceImpl implements MaintenanceTaskService {
                 .order(order)
                 .sequence(repository.findMaxSequence(orderId) + 1)
                 .description(request.description().trim())
-                .assignedUser(request.assignedUser())
+                .assignedUser(givenUser(request.assignedUser(), null))
                 .asset(asset)
                 .taskTypes(lookups.taskTypes(request.taskTypeCodes()))
                 .build();
@@ -166,6 +166,19 @@ class MaintenanceTaskServiceImpl implements MaintenanceTaskService {
         MaintenanceTask saved = repository.save(task);
         order.getTasks().add(saved);
         return mapper.toResponse(saved);
+    }
+
+    /**
+     * La persona que se da expresamente a una tarea, al crearla o al modificarla: el usuario de una persona
+     * activa de mto-resources, como la de una orden (400 si no). La que la tarea ya tenia, o una en blanco, no
+     * es una eleccion y pasa como viene. Quien inicia una tarea ({@code start}) no pasa por aqui: es quien la
+     * hizo, y lo dice mto-field.
+     */
+    private String givenUser(String given, String current) {
+        if (given == null || given.isBlank() || given.equals(current)) {
+            return given;
+        }
+        return lookups.assignableUser(given);
     }
 
     @Override
@@ -188,7 +201,7 @@ class MaintenanceTaskServiceImpl implements MaintenanceTaskService {
         if (request.description() != null) {
             task.setDescription(PatchRules.requireText(request.description(), "description"));
         }
-        PatchRules.set(patch, "assignedUser", request.assignedUser(), task::setAssignedUser);
+        PatchRules.set(patch, "assignedUser", givenUser(request.assignedUser(), task.getAssignedUser()), task::setAssignedUser);
         if (request.taskTypeCodes() != null || patch.clears("taskTypeCodes")) {
             task.getTaskTypes().clear();
             if (request.taskTypeCodes() != null) {
