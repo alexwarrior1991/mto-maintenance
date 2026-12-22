@@ -2,7 +2,7 @@
 
 ## Stack
 
-Java 25, Spring Boot 4.1, Spring Data JPA + Hibernate Envers, Flyway, PostgreSQL, MapStruct,
+Java 25, Spring Boot 4.2, Spring Data JPA + Hibernate Envers, Flyway, PostgreSQL, MapStruct,
 Lombok, Spring AMQP, Spring Security (OAuth2 resource server + OAuth2 client for the outgoing
 service account), Spring `RestClient` + Spring Cloud CircuitBreaker (Resilience4j), springdoc,
 Micrometer/OpenTelemetry, Testcontainers.
