@@ -154,14 +154,22 @@ through the API is the equipment it requires (`requiredEquipment`, `V24`: `INSUL
 assigned, started and completed only in a shift that carries it (a vehicle with that capability, or an
 active `EARTHING_POLE` for earthing; `ShiftRules.requireEquipment`, 409 `SHF-001`), and a shift change
 that takes it away from an assigned open task is refused.
-A `MaintenanceTeam` is local (edited here, `A`/`B` seeded) or synchronized from `mto-resources`
-(`V19`: leader, supervisor, linemen, packages and default vehicle; no base), which adopts the local
-team of its code on its first event; from then on it is read-only here (`PUT` is 409 `TEA-001`).
+A `MaintenanceTeam` is made of people and vehicles of `mto-resources` and is not invented here: it is
+synchronized from `mto-resources` (`V19`: leader, supervisor, linemen, packages and, `V30`, its
+vehicles, `maintenance_team_vehicle`, the main one being the default vehicle; no base), which adopts
+the local team of its code on its first event, or local, of before (`A`/`B` seeded). `POST /teams`
+and `PUT /teams/{id}` are always 409 `TEA-001` (`TeamOfResourcesException`: teams are created in
+Recursos > Organigrama), and **a new order or shift, an `assign` or a team change takes only an active
+team of `mto-resources`** (`MaintenanceLookups.assignableTeam`, the same 409; the team an order or a
+shift already carries is not checked again, so a local one stays where it was).
 An order of a synchronized team left without a user goes to the username of its leader
-(`fillLeader`, at creation, `assign` and a team change; an explicit user wins).
+(`fillLeader`, at creation, `assign` and a team change; an explicit user wins), and an `assignedUser`
+given explicitly from now on is the username of an active `crew_person`
+(`MaintenanceLookups.assignableUser`, without case; 400 `VAL-001` naming `assignedUser`; the one the
+order already has is not checked again).
 Tasks are executed inside a `MaintenanceShift` (team, night window, possession `PARTIAL`/`FULL`, one
 or more tracks) with its crew and vehicles of `mto-resources` (`V20`, copied from a synchronized team
-when not given). `ShiftCrew` keeps them in rule, 409 `SHF-001`: at most 6 linemen, the leader not
+when not given: leader, supervisor, linemen and all its vehicles that have arrived). `ShiftCrew` keeps them in rule, 409 `SHF-001`: at most 6 linemen, the leader not
 among them and not a `WORKER`, everyone active, every vehicle active and available, one that neither
 moves by itself nor is portable with a towing one, the crew within the seats (only when every
 self-propelled vehicle declares them), no vehicle, leader, lineman or instrument in two open shifts
@@ -172,7 +180,9 @@ the `shiftDate` (`ShiftAvailability`, `V24`: the absences of a person and the re
 vehicle, published by `mto-resources` as `unavailable [{from, to}]` without their reason), at least
 `app.shifts.minimum-rest` (12 h) between two nights of the leader or a lineman (the shift before and
 after, actual hours else planned; under the same person locks); to start and while `IN_PROGRESS`, a
-leader and 2 to 6 linemen (`CrewComposition`), only on a shift with a crew (`hasCrew()`), and a
+leader and 2 to 6 linemen (`CrewComposition`; to start always, `ShiftCrew.checkToStart`: a shift does
+not start without a crew; while `IN_PROGRESS` only on a shift with a crew, `hasCrew()`, so one
+started without it before goes on), and a
 different person of the crew holding the qualification its model requires for each self-propelled
 vehicle (a matching, not a loop). A shift also carries its instruments of `mto-resources`
 (`instrumentIds`, a set; unknown is 404 `MSI-404`). Closing says where each vehicle was
@@ -225,8 +235,10 @@ as a DELETED revision), releasing its reservation first; it is never cancelled.
   `mto-configuration` is global). The same goes for `crew_person`, `fleet_vehicle`,
   `maintenance_instrument` and the synchronized team (`upsertFromResources`, watermark = the
   `sequenceNumber` of the `mto-resources` outbox, not its `version`; the `jsonb` qualifications and
-  documents of `V23` and the `unavailable` periods and capabilities of `V24` go in the same statement,
-  and an event without the key keeps the stored ones),
+  documents of `V23`, the `unavailable` periods and capabilities of `V24` and the Keycloak user of a
+  person, `user_id`/`user_enabled`, of `V30` go in the same statement, and an event without the key
+  keeps the stored ones; the vehicles of a team, `V30`, are replaced whole behind the team's upsert,
+  like its linemen, and an event without `vehicles` leaves the default vehicle as the only one),
   and for `background_operation` (`V21`), whose cap and turn per scope are decided by row count inside
   the writing statement. **The outcome of the work wins over an abandon**: the row count of
   `markSucceeded`/`markFailed` is read, and an operation given up for abandoned (`OPS-410`,
@@ -282,8 +294,8 @@ Consumer of `mto-resources` too (`mto.resources.exchange`, own queue
 `app.rabbitmq.resources.*`) through the same inbox (`source_service = mto-resources`):
 `ResourcesEventConsumer` checks the signature, the `origin` and that `data` has `entityName` and
 `eventName`, and `DispatchingIncomingEventHandler` routes by source and entity to the
-`IncomingEventHandler`s `person` (with its `qualifications` and `unavailable`), `vehicle` (with its
-`documents`, `type.requiredDriverQualification`, `type.capabilities` and `unavailable`), `team` (with its
+`IncomingEventHandler`s `person` (with its `qualifications`, `unavailable`, `userId` and `userEnabled`), `vehicle` (with its
+`documents`, `type.requiredDriverQualification`, `type.capabilities` and `unavailable`), `team` (with its `vehicles` and its
 `chiefSupervisor`; only `MAINTENANCE` teams; the people a team carries are
 inserted with `ON CONFLICT DO NOTHING` until their own event arrives) and `instrument` (`V23`). Its
 expiry warnings (`qualification.*`, `vehicle-document.*`, `calibration.*`) are not bound here: the
@@ -466,7 +478,7 @@ A background operation keeps its request's source, URI and correlation in its re
   parallel stock transitions, the deferred retry and the round skipped while another instance holds its lock are methods of `BusinessLayerTest` (the lock itself, against PostgreSQL, of `PersistenceLayerTest`); the resources
   handlers against PostgreSQL (adoption, the watermark, a team of construction, the `jsonb`
   qualifications and documents, the instruments, the `unavailable` periods and capabilities, the
-  packages of a person's teams) of `MasterDataAssetSyncDataJpaTest`; the resources
+  vehicles of a team and the Keycloak user of a person, the packages of a person's teams) of `MasterDataAssetSyncDataJpaTest`; the resources
   topology of `MessagingLayerTest`; the producers' examples copied in `src/test/resources/contracts/`,
   read by the channel in `MessagingLayerTest` and taken to the row in `MasterDataAssetSyncDataJpaTest`; the shift report's appendices in the real .xlsx and .pdf of
   `ReportExportLayerTest`;

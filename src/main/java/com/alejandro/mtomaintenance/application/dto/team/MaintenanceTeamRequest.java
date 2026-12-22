@@ -7,7 +7,8 @@ import jakarta.validation.constraints.Size;
 import java.util.Set;
 
 /**
- * Alta o cambio de un equipo de mantenimiento y de los EP que atiende.
+ * El cuerpo de antes de {@code POST /teams} y {@code PUT /teams/{id}}. Los equipos son ya de mto-resources
+ * (Recursos > Organigrama): las dos rutas responden 409 {@code TEA-001} y no escriben nada.
  *
  * <p>Ejemplo, {@code PUT /teams/{id}} (el mismo cuerpo que {@code POST /teams}):</p>
  * <pre>{@code

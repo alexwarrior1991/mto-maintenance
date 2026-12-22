@@ -20,6 +20,7 @@ import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CrewPe
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.FleetVehicleRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceInstrumentRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceShiftRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceTeamRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -47,8 +48,9 @@ import java.util.stream.Collectors;
  *       activas y un jefe de categoria jefe de equipo o mas; vehiculos activos y disponibles; uno que no
  *       se mueve solo (un vagon, un remolque) entra con otro del turno que remolque.</li>
  *   <li><b>Para iniciarlo y mientras esta en curso</b> ({@link CrewComposition}): jefe y de 2 a 6
- *       linemen. Solo a un turno con dotacion ({@link MaintenanceShift#hasCrew()}): los de los equipos
- *       locales de antes, sin ella, siguen como hoy.</li>
+ *       linemen. Para iniciarlo, siempre: un turno no empieza sin dotacion. En curso, solo a uno que la
+ *       lleva ({@link MaintenanceShift#hasCrew()}): el que se inicio sin ella antes de esta regla sigue
+ *       como estaba.</li>
  *   <li><b>Plazas</b>: si los vehiculos autopropulsados del turno dicen sus plazas, alcanzan para el
  *       jefe y sus linemen.</li>
  *   <li><b>Caducidades</b> ({@link ShiftQualifications}): siempre, nada caducado a la fecha del turno (una
@@ -81,11 +83,12 @@ class ShiftCrew {
     private final FleetVehicleRepository vehicleRepository;
     private final MaintenanceShiftRepository shiftRepository;
     private final MaintenanceInstrumentRepository instrumentRepository;
+    private final MaintenanceTeamRepository teamRepository;
     private final ShiftProperties shiftProperties;
 
     /**
      * Al dar de alta: lo que la peticion dice, y lo que no dice de un equipo sincronizado (su jefe, su
-     * supervisor, sus linemen y su vehiculo por defecto, si ya llego). Un equipo local no aporta nada.
+     * supervisor, sus linemen y todos sus vehiculos, los que ya llegaron). Un equipo local no aporta nada.
      */
     void assignOnCreate(MaintenanceShift shift, Set<UUID> vehicleIds, UUID leaderId, UUID supervisorId, Set<UUID> linemanIds) {
         MaintenanceTeam team = shift.getTeam();
@@ -99,8 +102,7 @@ class ShiftCrew {
             shift.getLinemen().addAll(team.getMembers());
         }
         Set<UUID> vehicles = vehicleIds != null ? vehicleIds
-                : fromTeam && team.getDefaultVehicleId() != null && vehicleRepository.existsById(team.getDefaultVehicleId())
-                ? Set.of(team.getDefaultVehicleId()) : Set.of();
+                : fromTeam ? new LinkedHashSet<>(teamRepository.findKnownVehicleIds(team.getId())) : Set.of();
         replaceVehicles(shift, vehicles);
     }
 
@@ -156,6 +158,18 @@ class ShiftCrew {
      * que dos turnos a la vez no la burlen.
      */
     void check(MaintenanceShift shift, boolean working) {
+        check(shift, working, false);
+    }
+
+    /**
+     * Para iniciarlo: lo mismo que en curso, y la dotacion entera aunque el turno no lleve ninguna. Un
+     * turno no empieza sin su jefe y sus linemen de mto-resources.
+     */
+    void checkToStart(MaintenanceShift shift) {
+        check(shift, true, true);
+    }
+
+    private void check(MaintenanceShift shift, boolean working, boolean starting) {
         String label = "Shift " + shift.getCode();
         CrewPerson leader = shift.getTeamLeader();
         int linemen = shift.getLinemen().size();
@@ -173,7 +187,7 @@ class ShiftCrew {
                 throw new ShiftException(person.getFullName() + " is deactivated in mto-resources");
             }
         }
-        if (working && shift.hasCrew()) {
+        if (starting || (working && shift.hasCrew())) {
             CrewComposition.completeViolation(label, leader != null, linemen).ifPresent(reason -> {
                 throw new ShiftException(reason + " (teamLeaderPersonId, linemanPersonIds)");
             });

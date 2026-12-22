@@ -47,7 +47,14 @@ touching `assignedUser`, the order takes the username of the team's leader; one 
 leader of the previous team (given by this same rule) moves to the new one; on `assign`, an
 `assignedUser` equal to the one the order already has is not a choice (the dialogs send it back) and
 follows the same rule. A user given explicitly
-wins, and a local team (no leader) or a leader without a Keycloak user change nothing. The
+wins, and a local team (no leader) or a leader without a Keycloak user change nothing.
+
+**An `assignedUser` given explicitly is the user of a person of `mto-resources`** (`V30`,
+`MaintenanceLookups.assignableUser`): at creation, on `assign` and on a `PATCH`/`PUT` that changes
+it, the username must be that of an active `crew_person`, compared without case and stored as the
+person carries it; otherwise 400 `VAL-001` naming `assignedUser`. The value the order already has is
+not checked again, so the orders of before keep theirs. **A team given to an order is an active team
+of `mto-resources`** (`assignableTeam`, 409 `TEA-001`, [Teams](#teams)). The
 `order.status-changed`/`reassigned` event already carries `assignedUser`, so the
 `maintenance-order-assigned` rule of `mto-notification` tells the leader.
 
@@ -200,14 +207,14 @@ where each was left and its instruments with their calibration (the `Crew`, `Veh
 
 ### Teams
 
-A team is either **local**, created and edited here (`POST`/`PUT /teams`) with its base and vehicle
-as text and the execution packages it covers (`V3` seeds `A` Rishpon and `B` Mishmar, without
-packages), or **synchronized** from `mto-resources` (`V19`, `synchronizedFromResources`,
+**A team is made of people and vehicles of `mto-resources`, and is no longer invented here.** It is
+either **local**, of before (`V3` seeds `A` Rishpon and `B` Mishmar, with their base and vehicle as
+text and nobody in them), or **synchronized** from `mto-resources` (`V19`, `synchronizedFromResources`,
 `sourceService = mto-resources` + `sourceEntityId`), which owns the people, the organization tree and
 the fleet. A synchronized team carries its leader (the team leader, foreman of its vehicle), its
 supervisor (the head of the nearest supervision above it there), its linemen (`members`; the leader
-apart), its execution packages and its default vehicle (`defaultVehicleId`; `vehicle` is that
-vehicle's code), and **no base**: a vehicle is left wherever the night allows, and closing a shift
+apart), its execution packages and its vehicles (`vehicles [{id, code, main}]`, `V30`; the main one is
+`defaultVehicleId`, and `vehicle` is that vehicle's code), and **no base**: a vehicle is left wherever the night allows, and closing a shift
 says where. Only teams of discipline `MAINTENANCE` arrive; construction ones are ignored.
 
 - **Adopted by code.** The first event of a team of `mto-resources` takes over the local team of the
@@ -216,11 +223,18 @@ says where. Only teams of discipline `MAINTENANCE` arrive; construction ones are
   adopted, and only if that team of `mto-resources` is not here already (a later code change renames
   its row).
 - **Read-only here.** `PUT /teams/{id}` on a synchronized team is 409 `TEA-001`
-  (`SynchronizedTeamException`): its name, leader, linemen, packages and vehicle change in
-  `mto-resources` and arrive by event. A local team is edited as before until it is adopted.
+  (`TeamOfResourcesException`): its name, leader, linemen, packages and vehicle change in
+  `mto-resources` and arrive by event. Since `V30` so is `PUT` on a local team, and `POST /teams`:
+  teams are created in Recursos > Organigrama.
+- **A local team takes nothing new.** It stays readable and stays on the orders and shifts that
+  already carry it (a `PUT` that sends the same `teamId` back is not a choice), but a new order or
+  shift, an `assign` or a team change to it is 409 `TEA-001` (`MaintenanceLookups.assignableTeam`);
+  so is a team deactivated in `mto-resources`. It is adopted when it is created there with its code.
 - What arrives is a snapshot, written only with native SQL and the sequence watermark
   (`docs/06-messaging.md`): `crew_person` for the people, `fleet_vehicle` for the vehicles, and the
-  team's columns, linemen and packages, the last two replaced whole by every applied event.
+  team's columns, linemen, packages and vehicles (`maintenance_team_vehicle`, `V30`), the last three
+  replaced whole by every applied event. An event without the key `vehicles` (an earlier
+  `mto-resources`) leaves the default vehicle as the only one.
 
 ## Shift crew and vehicles
 
@@ -228,7 +242,8 @@ A shift carries who works that night and in what, all from `mto-resources` (`V20
 (the foreman), its `supervisor` (who has it in charge; one supervisor has several shifts at once), its
 `linemen` and its `vehicles`. They may differ from the team's (a substitute, someone on leave). At
 creation, what the request does not say of a synchronized team is copied from it: leader,
-supervisor, linemen, and its default vehicle if that vehicle has arrived; a local team brings nothing.
+supervisor, linemen, and all its vehicles that have arrived (`V30`; only the default one before), under
+the same rules as any other; a local team brings nothing.
 They change with the rest of the shift (`vehicleIds`, `teamLeaderPersonId`, `supervisorPersonId`,
 `linemanPersonIds`): the two sets are replaced whole (a vehicle that stays keeps its parking), a
 `PATCH` may empty any of the four, but a leader is replaced, not emptied, while the shift has linemen
@@ -243,7 +258,7 @@ the free `vehicle` text, it is filled with the codes of the shift's vehicles.
 | Every vehicle active and `available`; one that neither moves by itself (`selfPropelled`) nor is carried (`portable`), a wagon or a trailer, goes with a vehicle of the shift that tows (`towing`: the `TOWING` capability of its model) | Always |
 | The crew (leader and linemen; the supervisor does not ride) fits in the seats of the self-propelled vehicles, checked only when every one of them declares its seats: a missing figure is not taken as zero | Always |
 | No vehicle, leader, lineman or instrument in another open shift (`PLANNED`/`IN_PROGRESS`) of the same `shiftDate` (the windows are often empty, so the date is compared; the supervisor is not checked). One transaction-scoped advisory lock per vehicle, person and instrument, taken in a fixed order, so two shifts saved at once queue and the second sees the first | On an open shift |
-| A complete crew: a leader and 2 to 6 linemen (`CrewComposition`, the copy of the rule `mto-resources` applies to its teams: 3 to 7 people in one vehicle) | To start, and on any change while `IN_PROGRESS`; only on a shift with a crew (`hasCrew()`: a leader, linemen, or a synchronized team). A shift of a local team without a crew starts as before |
+| A complete crew: a leader and 2 to 6 linemen (`CrewComposition`, the copy of the rule `mto-resources` applies to its teams: 3 to 7 people in one vehicle) | To start, always: **a shift does not start without a crew** (`ShiftCrew.checkToStart`). On any change while `IN_PROGRESS`, only on a shift with a crew (`hasCrew()`: a leader, linemen, or a synchronized team): one started without it before this rule goes on as it was |
 | Nothing expired at the shift's date: a qualification of the leader, the supervisor or a lineman, a document of a vehicle, the calibration of an instrument; and no instrument retired (`ShiftQualifications`, [below](#qualifications-and-expiries)) | Always |
 | A different qualified driver for each self-propelled vehicle whose model requires a qualification | To start, and on any change while `IN_PROGRESS` |
 

@@ -106,8 +106,8 @@ class MaintenanceOrderServiceImpl implements MaintenanceOrderService {
                 .priority(priorityFor(request.type(), request.priority()))
                 .asset(asset)
                 .plannedDate(request.plannedDate())
-                .team(request.teamId() == null ? null : lookups.team(request.teamId()))
-                .assignedUser(request.assignedUser())
+                .team(request.teamId() == null ? null : lookups.assignableTeam(request.teamId(), null))
+                .assignedUser(givenUser(request.assignedUser(), null))
                 .stockProjectId(request.stockProjectId())
                 .build();
         order.locateAt(asset);
@@ -158,9 +158,9 @@ class MaintenanceOrderServiceImpl implements MaintenanceOrderService {
             if (patch.clears("teamId")) {
                 order.setTeam(null);
             } else if (request.teamId() != null) {
-                order.setTeam(lookups.team(request.teamId()));
+                order.setTeam(lookups.assignableTeam(request.teamId(), order.getTeam()));
             }
-            set(patch, "assignedUser", request.assignedUser(), order::setAssignedUser);
+            set(patch, "assignedUser", givenUser(request.assignedUser(), order.getAssignedUser()), order::setAssignedUser);
             if (request.teamId() != null && request.assignedUser() == null && !patch.clears("assignedUser")) {
                 fillLeader(order, previousLeader);
             }
@@ -272,13 +272,13 @@ class MaintenanceOrderServiceImpl implements MaintenanceOrderService {
         requireTransition(OrderStateMachine.canAssign(order.getStatus()), order, "assigned");
         String previousLeader = leaderUsername(order.getTeam());
         if (request.teamId() != null) {
-            order.setTeam(lookups.team(request.teamId()));
+            order.setTeam(lookups.assignableTeam(request.teamId(), order.getTeam()));
         }
         // Los dialogos mandan el usuario que la orden ya tenia: ese no es una eleccion, y con el jefe
         // del equipo anterior la orden pasa al jefe del nuevo como si no hubiera venido.
         String requested = request.assignedUser() == null || request.assignedUser().isBlank() ? null : request.assignedUser().trim();
         if (requested != null && !requested.equals(order.getAssignedUser())) {
-            order.setAssignedUser(requested);
+            order.setAssignedUser(lookups.assignableUser(requested));
         } else {
             fillLeader(order, previousLeader);
         }
@@ -449,6 +449,17 @@ class MaintenanceOrderServiceImpl implements MaintenanceOrderService {
         if (leader != null && (current == null || current.isBlank() || current.equals(previousLeader))) {
             order.setAssignedUser(leader);
         }
+    }
+
+    /**
+     * El usuario que la peticion da expresamente: el de una persona activa de mto-resources (400 si no).
+     * El que la orden ya tenia ({@code current}), o uno en blanco, no es una eleccion y pasa como viene.
+     */
+    private String givenUser(String given, String current) {
+        if (given == null || given.isBlank() || given.equals(current)) {
+            return given;
+        }
+        return lookups.assignableUser(given);
     }
 
     private static String leaderUsername(MaintenanceTeam team) {

@@ -10,7 +10,8 @@ import java.util.UUID;
 /**
  * Un equipo de mantenimiento con su vehiculo y los EP que atiende. Uno sincronizado
  * ({@code synchronizedFromResources}) es de mto-resources y trae ademas su jefe, su supervisor y sus
- * linemen; no tiene base, y {@code vehicle} es el codigo de su vehiculo por defecto. Su
+ * linemen y sus vehiculos ({@code vehicles}, por codigo; el principal es {@code defaultVehicleId}); no
+ * tiene base, y {@code vehicle} es el codigo de su vehiculo principal. Uno local, de antes, no tiene nada de eso. Su
  * {@code sourceEntityId} es el id de su unidad en mto-resources: con el, una pantalla enlaza el equipo
  * con su ficha del organigrama.
  *
@@ -20,7 +21,8 @@ import java.util.UUID;
  *  "vehicle": "RR-07", "active": true, "executionPackageIds": [4, 5, 6], "synchronizedFromResources": true,
  *  "sourceEntityId": "0195b000-0000-7000-8000-00000000000a",
  *  "leader": {"code": "PER-000003", "fullName": "Yossi Cohen", "username": "equipo.jefe", …},
- *  "supervisor": {…}, "members": [{…}, {…}, {…}], "defaultVehicleId": "…", "audit": {…}}
+ *  "supervisor": {…}, "members": [{…}, {…}, {…}], "defaultVehicleId": "…",
+ *  "vehicles": [{"id": "…", "code": "RR-07", "main": true}, {"id": "…", "code": "VAN-02", "main": false}], "audit": {…}}
  * }</pre>
  */
 public record MaintenanceTeamResponse(
@@ -37,6 +39,7 @@ public record MaintenanceTeamResponse(
         CrewPersonSummary supervisor,
         List<CrewPersonSummary> members,
         UUID defaultVehicleId,
+        List<TeamVehicleResponse> vehicles,
         AuditMetadataResponse audit
 ) {
 }

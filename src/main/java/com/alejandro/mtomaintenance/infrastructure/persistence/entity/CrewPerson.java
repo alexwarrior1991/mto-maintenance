@@ -19,8 +19,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Una persona de mto-resources, tal como la necesita un turno: su codigo, su nombre, su usuario y su
- * categoria. Solo se lee: la escribe {@code CrewPersonRepository} con SQL nativo y la marca de
+ * Una persona de mto-resources, tal como la necesita un turno: su codigo, su nombre, su usuario (con
+ * su id de Keycloak y si esta activo, {@code V30}) y su categoria. Solo se lee: la escribe {@code CrewPersonRepository} con SQL nativo y la marca de
  * agua dentro de la sentencia, como un activo de datos maestros. No se audita (Envers no veria esas
  * escrituras). El id es el de mto-resources.
  *
@@ -54,6 +54,17 @@ public class CrewPerson {
     @Column(name = "username", length = 100)
     @ToString.Include
     private String username;
+
+    /**
+     * El id de su usuario de Keycloak ({@code V30}, {@code person.*.userId}); {@code null} si no tiene, o si
+     * mto-resources aun no lo ha comprobado.
+     */
+    @Column(name = "user_id", length = 64)
+    private String userId;
+
+    /** Si ese usuario puede entrar ({@code person.*.userEnabled}); {@code null}: no se sabe. */
+    @Column(name = "user_enabled")
+    private Boolean userEnabled;
 
     @Column(name = "category", nullable = false, length = 40)
     private String category;

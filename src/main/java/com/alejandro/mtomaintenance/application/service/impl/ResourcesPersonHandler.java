@@ -22,7 +22,8 @@ import java.util.Objects;
  * <p>Sus cualificaciones ({@code qualifications}, {@code V23}) van en la misma sentencia, reducidas a
  * {@code code}, {@code kind}, {@code drivingLicence} y {@code expiresOn}, y sus periodos no disponibles
  * ({@code unavailable}, {@code V24}) reducidos a {@code from} y {@code to}; un evento sin la clave (un
- * mto-resources anterior) deja lo que habia.</p>
+ * mto-resources anterior) deja lo que habia. Lo mismo su usuario de Keycloak ({@code userId},
+ * {@code userEnabled}, {@code V30}).</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -51,6 +52,9 @@ class ResourcesPersonHandler implements IncomingEventHandler {
                 Objects.requireNonNull(values.string("code"), "person.code"),
                 Objects.requireNonNull(values.string("fullName"), "person.fullName"),
                 values.string("username"),
+                event.values().containsKey("userId") || event.values().containsKey("userEnabled"),
+                values.string("userId"),
+                event.values().get("userEnabled") instanceof Boolean enabled ? enabled : null,
                 Objects.requireNonNull(values.string("category"), "person.category"),
                 values.bool("active", true),
                 ResourcesPayloads.jsonList(event.values(), "qualifications", ResourcesPersonHandler::qualification),

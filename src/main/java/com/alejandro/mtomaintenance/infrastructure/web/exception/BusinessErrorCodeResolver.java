@@ -12,7 +12,7 @@ import com.alejandro.mtomaintenance.application.exception.ShiftException;
 import com.alejandro.mtomaintenance.application.exception.StaleVersionException;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
-import com.alejandro.mtomaintenance.application.exception.SynchronizedTeamException;
+import com.alejandro.mtomaintenance.application.exception.TeamOfResourcesException;
 import com.alejandro.mtomaintenance.application.exception.TooManyOperationsException;
 import com.alejandro.mtomaintenance.application.exception.ValidationException;
 
@@ -63,7 +63,7 @@ final class BusinessErrorCodeResolver {
             case InspectionException ignored -> "INS-001";
             case ShiftException ignored -> "SHF-001";
             case ScopeException ignored -> "SCP-403";
-            case SynchronizedTeamException ignored -> "TEA-001";
+            case TeamOfResourcesException ignored -> "TEA-001";
             case StaleVersionException ignored -> "CON-001";
             case StockUnavailableException ignored -> "STK-503";
             case StockRejectedException rejected -> rejected.isInsufficientStock() ? StockRejectedException.INSUFFICIENT_STOCK : "STK-422";

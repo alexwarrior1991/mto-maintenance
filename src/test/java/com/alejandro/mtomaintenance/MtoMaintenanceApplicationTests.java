@@ -48,6 +48,7 @@ import com.alejandro.mtomaintenance.application.dto.shift.CloseShiftRequest;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftRequest;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportResponse;
+import com.alejandro.mtomaintenance.application.dto.shift.CancelShiftRequest;
 import com.alejandro.mtomaintenance.application.dto.shift.StartShiftRequest;
 import com.alejandro.mtomaintenance.application.dto.task.CompleteTaskRequest;
 import com.alejandro.mtomaintenance.application.dto.task.GeneratePreventiveTasksRequest;
@@ -58,8 +59,10 @@ import com.alejandro.mtomaintenance.application.dto.task.MaintenanceTaskResponse
 import com.alejandro.mtomaintenance.application.exception.InvalidTransitionException;
 import com.alejandro.mtomaintenance.application.exception.NotFoundException;
 import com.alejandro.mtomaintenance.application.exception.ShiftException;
+import com.alejandro.mtomaintenance.application.exception.ValidationException;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftUpdateRequest;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftInstrumentResponse;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CrewPersonRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceInstrumentRepository;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -206,6 +209,9 @@ class MtoMaintenanceApplicationTests extends PostgreSQLTestContainer {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private CrewPersonRepository crewPersonRepository;
 
     @Test
     void contextLoads() {
@@ -430,12 +436,25 @@ class MtoMaintenanceApplicationTests extends PostgreSQLTestContainer {
         assertEquals(StockSyncStatus.NOT_REQUESTED, material.stockSyncStatus());
 
         orderService.plan(order.id(), new PlanOrderRequest(LocalDate.now().plusDays(1), "week 5"));
-        orderService.assign(order.id(), new AssignOrderRequest(null, "yossi", null));
+        // La orden se asigna al usuario de una persona de mto-resources, y el turno lleva su dotacion: sin ella no empieza.
+        String assignee = "yossi." + suffix.toLowerCase();
+        UUID leaderId = crewPerson("TEAM_LEADER", assignee);
+        UUID firstLineman = crewPerson("WORKER", null);
+        UUID secondLineman = crewPerson("WORKER", null);
+        assertThrows(ValidationException.class, () -> orderService.assign(order.id(), new AssignOrderRequest(null, "nobody." + suffix, null)),
+                "A user that is nobody of mto-resources");
+        assertEquals(assignee, orderService.assign(order.id(), new AssignOrderRequest(null, assignee.toUpperCase(), null)).assignedUser(),
+                "Compared without case, stored as the person carries it");
         assertThrows(InvalidTransitionException.class, () -> orderService.complete(order.id(), new CompleteOrderRequest("too early", null, null)));
         orderService.start(order.id(), "go");
 
+        MaintenanceShiftResponse withoutCrew = shiftService.create(new MaintenanceShiftRequest(LocalDate.now(ZoneOffset.UTC), null, null, null,
+                PossessionType.PARTIAL, null, null, null, null, null, 6L, Set.of(trackId), null, null, null, null, null));
+        assertThrows(ShiftException.class, () -> shiftService.start(withoutCrew.id(), new StartShiftRequest(null, null)),
+                "A shift does not start without its crew");
+        shiftService.cancel(withoutCrew.id(), new CancelShiftRequest("no crew"));
         MaintenanceShiftResponse shift = shiftService.create(new MaintenanceShiftRequest(LocalDate.now(ZoneOffset.UTC), null, null, null, PossessionType.PARTIAL, null, null,
-                null, null, null, 6L, Set.of(trackId), null, null, null, null, null));
+                null, null, null, 6L, Set.of(trackId), null, null, null, null, null, null, leaderId, null, Set.of(firstLineman, secondLineman), null));
         assertTrue(shift.code().matches("SH-\\d{6}"), shift.code());
         MaintenanceTaskResponse first = taskService.findByOrder(order.id()).getFirst();
         assertThrows(ShiftException.class, () -> taskService.complete(order.id(), first.id(),
@@ -481,6 +500,15 @@ class MtoMaintenanceApplicationTests extends PostgreSQLTestContainer {
         assertTrue(monthly.ordersCompleted() >= 1);
         assertTrue(monthly.profilesChecked() >= 2);
         assertTrue(monthly.defectsResolved() >= 1);
+    }
+
+    /** Una persona de mto-resources, como llega por su evento. */
+    private UUID crewPerson(String category, String username) {
+        UUID id = UUID.randomUUID();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> crewPersonRepository.upsertFromResources(id,
+                "PER-" + id.toString().substring(0, 8), "Person " + id.toString().substring(0, 4), username, username != null,
+                username == null ? null : UUID.randomUUID().toString(), username == null ? null : Boolean.TRUE, category, true, null, null, 1L));
+        return id;
     }
 
     /**
