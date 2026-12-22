@@ -53,7 +53,10 @@ wins, and a local team (no leader) or a leader without a Keycloak user change no
 `MaintenanceLookups.assignableUser`): at creation, on `assign` and on a `PATCH`/`PUT` that changes
 it, the username must be that of an active `crew_person`, compared without case and stored as the
 person carries it; otherwise 400 `VAL-001` naming `assignedUser`. The value the order already has is
-not checked again, so the orders of before keep theirs. **A team given to an order is an active team
+not checked again, so the orders of before keep theirs. A person whose Keycloak user is disabled
+(`crew_person.user_enabled` false; unknown is accepted) is refused the same way: it cannot sign in. The
+`assignedUser` of a task follows the same rule when the task is created and when it is patched; `start`
+does not check it, because there it says who did the work (`mto-field` sends the technician). **A team given to an order is an active team
 of `mto-resources`** (`assignableTeam`, 409 `TEA-001`, [Teams](#teams)). The
 `order.status-changed`/`reassigned` event already carries `assignedUser`, so the
 `maintenance-order-assigned` rule of `mto-notification` tells the leader.
