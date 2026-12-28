@@ -1,6 +1,7 @@
 package com.alejandro.mtomaintenance.application.service;
 
 import com.alejandro.mtomaintenance.application.dto.stock.StockMaterial;
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.application.dto.stock.StockReservation;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
@@ -33,9 +34,12 @@ public interface StockClient {
     /**
      * Reserva en stock. {@code idempotencyKey} viaja en la cabecera {@code Idempotency-Key}: con la
      * misma clave y el mismo cuerpo, stock devuelve la reserva que ya hizo en vez de hacer otra, así
-     * que repetir la petición después de perder la respuesta no reserva dos veces.
+     * que repetir la petición después de perder la respuesta no reserva dos veces. {@code origin} es la
+     * orden de la que viene, que Almacén enseña con su enlace; stock no lo cuenta al comparar el cuerpo
+     * de un reintento, así que una petición en duda de antes de mandarlo se repite igual.
      */
-    StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String idempotencyKey);
+    StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, StockOrigin origin,
+                             String idempotencyKey);
 
     /** Consume la reserva completa (mto-stock no admite consumo parcial). */
     void consume(UUID reservationId);
@@ -44,8 +48,9 @@ public interface StockClient {
 
     /**
      * Salida directa sin reserva, con la orden como referencia externa. La clave, como en
-     * {@link #reserve}: repetida con el mismo cuerpo, stock no saca el material otra vez.
+     * {@link #reserve}: repetida con el mismo cuerpo, stock no saca el material otra vez. {@code origin},
+     * también como en {@link #reserve}: la orden con su id, que la referencia externa no lleva.
      */
     void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                String idempotencyKey);
+                StockOrigin origin, String idempotencyKey);
 }

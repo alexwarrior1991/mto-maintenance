@@ -456,7 +456,7 @@ class MaterialStockSynchronizer {
     private void requestReservation(StockLine line, UUID project) {
         String key = idempotencyKey(line.id(), line.materialCode(), StockRequestType.RESERVATION, line.reservationId());
         line.beginRequest(StockRequestType.RESERVATION);
-        StockReservation reservation = stockClient.reserve(line.materialId(), line.warehouseId(), project, line.plannedQuantity(), key);
+        StockReservation reservation = stockClient.reserve(line.materialId(), line.warehouseId(), project, line.plannedQuantity(), line.origin(), key);
         line.markReserved(reservation.id());
         LOGGER.info("Material reserved in stock: order={}, material={}, reservation={}", line.orderCode(), line.materialCode(), reservation.id());
     }
@@ -590,7 +590,8 @@ class MaterialStockSynchronizer {
     private void output(StockLine line, BigDecimal quantity, String notes) {
         String key = idempotencyKey(line.id(), line.materialCode(), StockRequestType.OUTPUT, null);
         line.beginRequest(StockRequestType.OUTPUT);
-        stockClient.output(line.materialId(), line.warehouseId(), line.stockProjectId(), quantity, line.orderCode(), notes, key);
+        stockClient.output(line.materialId(), line.warehouseId(), line.stockProjectId(), quantity, line.orderCode(), notes, line.origin(),
+                key);
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.alejandro.mtomaintenance.infrastructure.stock;
 
 import com.alejandro.mtomaintenance.application.dto.stock.StockMaterial;
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.application.dto.stock.StockReservation;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
@@ -126,11 +127,17 @@ class StockClientTest {
         UUID warehouseId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         UUID reservationId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
         server.expect(requestTo("http://stock/api/v1/inventory/reservations"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Idempotency-Key", "mto-maintenance:line-1:reserve:abc"))
                 .andExpect(jsonPath("$.materialId").value(materialId.toString()))
                 .andExpect(jsonPath("$.quantity").value(2.5))
+                // La orden de la que viene, con sus tres claves: stock rechaza un origen a medias.
+                .andExpect(jsonPath("$.origin.type").value("MAINTENANCE_ORDER"))
+                .andExpect(jsonPath("$.origin.id").value(orderId.toString()))
+                .andExpect(jsonPath("$.origin.code").value("MO-000001"))
+                .andExpect(jsonPath("$.origin.length()").value(3))
                 // Sin hora de este lado: cambiaria de un intento a otro, y stock no reconoceria el reintento.
                 .andExpect(jsonPath("$.reservedAt").doesNotExist())
                 .andRespond(withSuccess("""
@@ -139,6 +146,7 @@ class StockClientTest {
                         .formatted(reservationId, materialId, warehouseId, projectId), MediaType.APPLICATION_JSON));
 
         StockReservation reservation = client.reserve(materialId, warehouseId, projectId, new BigDecimal("2.5"),
+                StockOrigin.maintenanceOrder(orderId, "MO-000001"),
                 "mto-maintenance:line-1:reserve:abc");
 
         assertEquals(reservationId, reservation.id());
@@ -154,9 +162,12 @@ class StockClientTest {
     void outputsCarryTheirIdempotencyKeyAndTheSameBodyOnEveryAttempt() {
         UUID materialId = UUID.randomUUID();
         UUID warehouseId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        // Lo que ya viajaba, igual, y el origen añadido: la referencia externa sigue siendo el codigo.
         String body = """
                 {"materialId":"%s","warehouseId":"%s","projectId":null,"quantity":1.5,
-                 "externalReference":"MO-000001","notes":"Maintenance order MO-000001"}""".formatted(materialId, warehouseId);
+                 "externalReference":"MO-000001","notes":"Maintenance order MO-000001",
+                 "origin":{"type":"MAINTENANCE_ORDER","id":"%s","code":"MO-000001"}}""".formatted(materialId, warehouseId, orderId);
         for (int attempt = 0; attempt < 2; attempt++) {
             server.expect(requestTo("http://stock/api/v1/inventory/movements/outputs"))
                     .andExpect(method(HttpMethod.POST))
@@ -166,9 +177,9 @@ class StockClientTest {
         }
 
         client.output(materialId, warehouseId, null, new BigDecimal("1.5"), "MO-000001", "Maintenance order MO-000001",
-                "mto-maintenance:line-1:output:abc");
+                StockOrigin.maintenanceOrder(orderId, "MO-000001"), "mto-maintenance:line-1:output:abc");
         client.output(materialId, warehouseId, null, new BigDecimal("1.5"), "MO-000001", "Maintenance order MO-000001",
-                "mto-maintenance:line-1:output:abc");
+                StockOrigin.maintenanceOrder(orderId, "MO-000001"), "mto-maintenance:line-1:output:abc");
 
         server.verify();
     }
@@ -231,7 +242,8 @@ class StockClientTest {
                 .andRespond(withSuccess());
 
         StockRejectedException shortage = assertThrows(StockRejectedException.class,
-                () -> client.reserve(materialId, UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("5"), "key-1"));
+                () -> client.reserve(materialId, UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("5"),
+                        StockOrigin.maintenanceOrder(UUID.randomUUID(), "MO-000001"), "key-1"));
         assertEquals(409, shortage.getStatus());
         assertEquals("STK-001", shortage.getStockErrorCode());
         assertTrue(shortage.isInsufficientStock());

@@ -79,6 +79,7 @@ import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportRowResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.StartShiftRequest;
 import com.alejandro.mtomaintenance.application.dto.stock.StockMaterial;
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.application.dto.stock.StockReservation;
 import com.alejandro.mtomaintenance.application.dto.task.CancelTaskRequest;
 import com.alejandro.mtomaintenance.application.dto.task.CompleteTaskRequest;
@@ -504,7 +505,7 @@ class BusinessLayerTest {
         MaintenanceOrder order = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.PLANNED);
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage line = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("stock down"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("stock down"));
 
         synchronizer.reserve(line);
 
@@ -514,7 +515,7 @@ class BusinessLayerTest {
         UUID reservationId = UUID.randomUUID();
         org.mockito.Mockito.reset(stockClient);
         when(stockClient.isEnabled()).thenReturn(true);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenReturn(new StockReservation(reservationId, null, null, null, BigDecimal.ONE, "ACTIVE"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenReturn(new StockReservation(reservationId, null, null, null, BigDecimal.ONE, "ACTIVE"));
 
         synchronizer.syncNow(line);
 
@@ -534,7 +535,7 @@ class BusinessLayerTest {
         synchronizer.consume(line);
 
         assertEquals(StockSyncStatus.CONSUMED, line.getStockSyncStatus());
-        verify(stockClient).output(eq(line.getMaterialId()), eq(line.getWarehouseId()), isNull(), eq(new BigDecimal("2")), eq(order.getCode()), anyString(), any());
+        verify(stockClient).output(eq(line.getMaterialId()), eq(line.getWarehouseId()), isNull(), eq(new BigDecimal("2")), eq(order.getCode()), anyString(), any(), any());
         verify(stockClient, never()).consume(any());
     }
 
@@ -3847,9 +3848,9 @@ class BusinessLayerTest {
         assertEquals(StockSyncStatus.RELEASED, unused.getStockSyncStatus());
         verify(stockClient).consume(exact.getStockReservationId());
         verify(stockClient).release(partial.getStockReservationId());
-        verify(stockClient).output(eq(partial.getMaterialId()), eq(partial.getWarehouseId()), eq(project), eq(new BigDecimal("0.5")), eq(order.getCode()), anyString(), any());
+        verify(stockClient).output(eq(partial.getMaterialId()), eq(partial.getWarehouseId()), eq(project), eq(new BigDecimal("0.5")), eq(order.getCode()), anyString(), any(), any());
         verify(stockClient).consume(over.getStockReservationId());
-        verify(stockClient).output(eq(over.getMaterialId()), eq(over.getWarehouseId()), eq(project), eq(new BigDecimal("1.5")), eq(order.getCode()), anyString(), any());
+        verify(stockClient).output(eq(over.getMaterialId()), eq(over.getWarehouseId()), eq(project), eq(new BigDecimal("1.5")), eq(order.getCode()), anyString(), any(), any());
         assertEquals(StockSyncStatus.CONSUMED, exact.getStockSyncStatus());
         assertEquals(StockSyncStatus.CONSUMED, partial.getStockSyncStatus());
         assertEquals(StockSyncStatus.CONSUMED, over.getStockSyncStatus());
@@ -3869,11 +3870,88 @@ class BusinessLayerTest {
         assertThrows(StockUnavailableException.class, () -> synchronizer.syncNow(neverRequested));
     }
 
+    /**
+     * Almacen enseña de que orden viene cada reserva y cada movimiento, con el enlace a su ficha: la
+     * linea manda el id y el codigo de su orden en toda reserva y en toda salida, llegue por donde
+     * llegue (planificar o iniciar, completar, cancelar, sincronizar, y el reintento de una peticion en
+     * duda), sin cambiar la clave, la referencia externa ni las notas que ya viajaban.
+     */
+    @Test
+    void everyReservationAndOutputOfALineCarriesTheIdAndTheCodeOfItsOrderAsItsOrigin() {
+        StockClient stockClient = mock(StockClient.class);
+        when(stockClient.isEnabled()).thenReturn(true);
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenAnswer(invocation ->
+                new StockReservation(UUID.randomUUID(), invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                        invocation.getArgument(3), "ACTIVE"));
+        MaterialStockSynchronizer synchronizer = new MaterialStockSynchronizer(stockClient, new RecordingEventPublisher(), virtualThreads(), 4,
+                Duration.ofSeconds(10), true, event -> fail("Nothing is deferred: " + event));
+        UUID project = UUID.randomUUID();
+
+        // Planificar (e iniciar, que es el mismo paso): la reserva de cada linea.
+        MaintenanceOrder planned = order(MaintenanceOrderType.CORRECTIVE, MaintenanceOrderStatus.PLANNED);
+        planned.setStockProjectId(project);
+        MaintenanceMaterialUsage first = line(planned);
+        MaintenanceMaterialUsage second = line(planned);
+        StockOrigin plannedOrigin = new StockOrigin("MAINTENANCE_ORDER", planned.getId(), planned.getCode());
+        synchronizer.reserveAll(planned);
+        verify(stockClient).reserve(first.getMaterialId(), first.getWarehouseId(), project, first.getPlannedQuantity(), plannedOrigin,
+                "mto-maintenance:" + first.getId() + ":reserve:first");
+        verify(stockClient).reserve(second.getMaterialId(), second.getWarehouseId(), project, second.getPlannedQuantity(), plannedOrigin,
+                "mto-maintenance:" + second.getId() + ":reserve:first");
+
+        // Sincronizar una linea sin pedir, y la de una linea sola.
+        MaintenanceMaterialUsage added = line(planned);
+        synchronizer.syncNow(added);
+        verify(stockClient).reserve(eq(added.getMaterialId()), any(), eq(project), any(), eq(plannedOrigin), any());
+
+        // El reintento de una reserva en duda: la misma clave, y el origen de su orden.
+        MaintenanceMaterialUsage inDoubt = inDoubt(line(planned), StockRequestType.RESERVATION);
+        synchronizer.syncNow(inDoubt);
+        verify(stockClient).reserve(inDoubt.getMaterialId(), inDoubt.getWarehouseId(), project, inDoubt.getPlannedQuantity(), plannedOrigin,
+                "mto-maintenance:" + inDoubt.getId() + ":reserve:first");
+
+        // Completar: lo gastado sin reserva sale como salida directa, con el codigo de siempre como
+        // referencia externa y el origen al lado.
+        MaintenanceOrder completing = order(MaintenanceOrderType.CORRECTIVE, MaintenanceOrderStatus.IN_PROGRESS);
+        MaintenanceMaterialUsage direct = line(completing);
+        direct.setConsumedQuantity(new BigDecimal("2"));
+        StockOrigin completingOrigin = StockOrigin.maintenanceOrder(completing.getId(), completing.getCode());
+        synchronizer.consumeAll(completing);
+        verify(stockClient).output(direct.getMaterialId(), direct.getWarehouseId(), null, new BigDecimal("2"), completing.getCode(),
+                "Maintenance order " + completing.getCode(), completingOrigin, "mto-maintenance:" + direct.getId() + ":output");
+
+        // Cancelar: de una reserva de 10 con 3 gastadas se libera la reserva y salen las 3.
+        MaintenanceOrder cancelling = order(MaintenanceOrderType.CORRECTIVE, MaintenanceOrderStatus.IN_PROGRESS);
+        cancelling.setStockProjectId(project);
+        MaintenanceMaterialUsage partial = reservedLine(cancelling, "3");
+        partial.setPlannedQuantity(new BigDecimal("10"));
+        when(stockClient.findReservation(partial.getStockReservationId())).thenReturn(Optional.of(new StockReservation(
+                partial.getStockReservationId(), partial.getMaterialId(), partial.getWarehouseId(), project, new BigDecimal("10"), "ACTIVE")));
+        StockOrigin cancellingOrigin = StockOrigin.maintenanceOrder(cancelling.getId(), cancelling.getCode());
+        synchronizer.releaseAll(cancelling);
+        verify(stockClient).output(partial.getMaterialId(), partial.getWarehouseId(), project, new BigDecimal("3"), cancelling.getCode(),
+                "Maintenance order " + cancelling.getCode() + ", reservation " + partial.getStockReservationId() + " not consumed",
+                cancellingOrigin, "mto-maintenance:" + partial.getId() + ":output");
+
+        // El reintento de una salida en duda, en la orden ya completada.
+        MaintenanceOrder completed = order(MaintenanceOrderType.CORRECTIVE, MaintenanceOrderStatus.COMPLETED);
+        MaintenanceMaterialUsage lostOutput = inDoubt(line(completed), StockRequestType.OUTPUT);
+        lostOutput.setConsumedQuantity(new BigDecimal("1"));
+        synchronizer.syncNow(lostOutput);
+        verify(stockClient).output(eq(lostOutput.getMaterialId()), any(), any(), eq(new BigDecimal("1")), eq(completed.getCode()), anyString(),
+                eq(StockOrigin.maintenanceOrder(completed.getId(), completed.getCode())), eq("mto-maintenance:" + lostOutput.getId() + ":output"));
+
+        // El origen de una orden nunca es el de otra, y nada sale sin el.
+        assertNotEquals(plannedOrigin, completingOrigin);
+        verify(stockClient, never()).reserve(any(), any(), any(), any(), isNull(), any());
+        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), isNull(), any());
+    }
+
     @Test
     void planningTalksToStockForEveryLineAtOnceSoFourSlowLinesTakeTheTimeOfOne() {
         StockClient stockClient = mock(StockClient.class);
         when(stockClient.isEnabled()).thenReturn(true);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Thread.sleep(400);
             return new StockReservation(UUID.randomUUID(), invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
                     invocation.getArgument(3), "ACTIVE");
@@ -3909,8 +3987,8 @@ class BusinessLayerTest {
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage quick = line(order);
         MaintenanceMaterialUsage slow = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
-            keys.add(invocation.getArgument(4));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            keys.add(invocation.getArgument(5));
             if (invocation.getArgument(0).equals(slow.getMaterialId()) && release.getCount() > 0) {
                 release.await(10, TimeUnit.SECONDS);
             }
@@ -3961,7 +4039,7 @@ class BusinessLayerTest {
             Thread.sleep(400);
             return Optional.of(project);
         });
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             Thread.sleep(100);
             return new StockReservation(UUID.randomUUID(), invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
                     invocation.getArgument(3), "ACTIVE");
@@ -3992,7 +4070,7 @@ class BusinessLayerTest {
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage first = line(order);
         MaintenanceMaterialUsage second = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             release.await(10, TimeUnit.SECONDS);
             return new StockReservation(UUID.randomUUID(), invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
                     invocation.getArgument(3), "ACTIVE");
@@ -4015,8 +4093,8 @@ class BusinessLayerTest {
         StockLinesDeferred event = (StockLinesDeferred) deferred.getFirst();
         assertEquals(java.util.Set.of(first.getId(), second.getId()), java.util.Set.copyOf(event.lineIds()));
         CompletableFuture.allOf(event.inFlight().toArray(CompletableFuture[]::new)).get(5, TimeUnit.SECONDS);
-        verify(stockClient, times(1)).reserve(any(), any(), any(), any(), any());
-        verify(stockClient, never()).reserve(eq(waiting.getMaterialId()), any(), any(), any(), any());
+        verify(stockClient, times(1)).reserve(any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).reserve(eq(waiting.getMaterialId()), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -4047,18 +4125,18 @@ class BusinessLayerTest {
         // Consumida y la salida del exceso caida: el reintento no vuelve a consumir, solo saca el exceso.
         MaintenanceMaterialUsage over = reservedLine(order, "3.5");
         stockSays(stockClient, over, "ACTIVE");
-        doThrow(new StockUnavailableException("stock down")).when(stockClient).output(eq(over.getMaterialId()), any(), any(), any(), any(), any(), any());
+        doThrow(new StockUnavailableException("stock down")).when(stockClient).output(eq(over.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         synchronizer.consume(over);
         assertEquals(StockSyncStatus.FAILED, over.getStockSyncStatus());
 
-        doNothing().when(stockClient).output(eq(over.getMaterialId()), any(), any(), any(), any(), any(), any());
+        doNothing().when(stockClient).output(eq(over.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         stockSays(stockClient, over, "CONSUMED");
         synchronizer.syncNow(over);
 
         assertEquals(StockSyncStatus.CONSUMED, over.getStockSyncStatus());
         verify(stockClient, times(1)).consume(over.getStockReservationId());
         verify(stockClient, times(2)).output(eq(over.getMaterialId()), eq(over.getWarehouseId()), eq(project), eq(new BigDecimal("1.5")),
-                eq(order.getCode()), anyString(), any());
+                eq(order.getCode()), anyString(), any(), any());
 
         // Liberada y la salida caida: el reintento no libera otra vez, saca lo usado.
         MaintenanceMaterialUsage partial = reservedLine(order, "0.5");
@@ -4068,7 +4146,7 @@ class BusinessLayerTest {
         assertEquals(StockSyncStatus.CONSUMED, partial.getStockSyncStatus());
         verify(stockClient, never()).release(partial.getStockReservationId());
         verify(stockClient).output(eq(partial.getMaterialId()), eq(partial.getWarehouseId()), eq(project), eq(new BigDecimal("0.5")),
-                eq(order.getCode()), anyString(), any());
+                eq(order.getCode()), anyString(), any(), any());
 
         // Cambiada desde Almacen a 3: se liquida contra lo que stock tiene reservado, no contra los 2 previstos.
         MaintenanceMaterialUsage resized = reservedLine(order, "2.5");
@@ -4077,7 +4155,7 @@ class BusinessLayerTest {
         synchronizer.consume(resized);
         verify(stockClient).release(resized.getStockReservationId());
         verify(stockClient).output(eq(resized.getMaterialId()), eq(resized.getWarehouseId()), eq(project), eq(new BigDecimal("2.5")),
-                eq(order.getCode()), anyString(), any());
+                eq(order.getCode()), anyString(), any(), any());
         verify(stockClient, never()).consume(resized.getStockReservationId());
 
         // Nada usado ni retenido: la linea deja de estar pendiente. Antes /sync respondia 503 para siempre.
@@ -4125,7 +4203,7 @@ class BusinessLayerTest {
         assertEquals(StockSyncStatus.RELEASED, gone.getStockSyncStatus());
         assertEquals(StockSyncStatus.NOT_REQUESTED, rejected.getStockSyncStatus());
         verify(stockClient, times(1)).release(any());
-        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     /**
@@ -4141,7 +4219,7 @@ class BusinessLayerTest {
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage line = line(order);
         UUID reservationId = UUID.randomUUID();
-        when(stockClient.reserve(any(), any(), any(), any(), any()))
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new StockUnavailableException("Read timed out"))
                 .thenReturn(new StockReservation(reservationId, null, null, null, new BigDecimal("2"), "ACTIVE"));
 
@@ -4152,7 +4230,7 @@ class BusinessLayerTest {
 
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
         verify(stockClient, times(2)).reserve(eq(line.getMaterialId()), eq(line.getWarehouseId()), eq(order.getStockProjectId()),
-                eq(new BigDecimal("2")), keys.capture());
+                eq(new BigDecimal("2")), any(), keys.capture());
         assertEquals(keys.getAllValues().get(0), keys.getAllValues().get(1));
         assertEquals("mto-maintenance:" + line.getId() + ":reserve:first", keys.getValue());
         assertEquals(StockSyncStatus.RESERVED, line.getStockSyncStatus());
@@ -4176,7 +4254,7 @@ class BusinessLayerTest {
         MaintenanceMaterialUsage partial = reservedLine(order, "0.5");
         stockSays(stockClient, partial, "ACTIVE");
         doThrow(new StockUnavailableException("Read timed out")).doNothing()
-                .when(stockClient).output(any(), any(), any(), any(), any(), any(), any());
+                .when(stockClient).output(any(), any(), any(), any(), any(), any(), any(), any());
 
         synchronizer.consume(partial);
         assertEquals(StockSyncStatus.FAILED, partial.getStockSyncStatus());
@@ -4187,7 +4265,7 @@ class BusinessLayerTest {
         ArgumentCaptor<String> notes = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
         verify(stockClient, times(2)).output(eq(partial.getMaterialId()), eq(partial.getWarehouseId()), eq(project),
-                eq(new BigDecimal("0.5")), eq(order.getCode()), notes.capture(), keys.capture());
+                eq(new BigDecimal("0.5")), eq(order.getCode()), notes.capture(), any(), keys.capture());
         assertEquals(notes.getAllValues().get(0), notes.getAllValues().get(1));
         assertEquals(keys.getAllValues().get(0), keys.getAllValues().get(1));
         verify(stockClient, times(1)).release(partial.getStockReservationId());
@@ -4239,7 +4317,7 @@ class BusinessLayerTest {
         MaintenanceMaterialUsage line = line(order);
         line.setConsumedQuantity(new BigDecimal("2"));
         UUID reservationId = UUID.randomUUID();
-        when(stockClient.reserve(any(), any(), any(), any(), any()))
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new StockUnavailableException("Read timed out"))
                 .thenReturn(new StockReservation(reservationId, line.getMaterialId(), line.getWarehouseId(), order.getStockProjectId(),
                         new BigDecimal("2"), "ACTIVE"));
@@ -4250,9 +4328,9 @@ class BusinessLayerTest {
         synchronizer.consume(line);
 
         verify(stockClient, times(2)).reserve(any(), any(), any(), any(),
-                eq(MaterialStockSynchronizer.idempotencyKey(line, StockRequestType.RESERVATION, null)));
+                any(), eq(MaterialStockSynchronizer.idempotencyKey(line, StockRequestType.RESERVATION, null)));
         verify(stockClient).consume(reservationId);
-        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any(), any());
         assertEquals(StockSyncStatus.CONSUMED, line.getStockSyncStatus());
         assertNull(line.getStockRequestInDoubt());
     }
@@ -4273,9 +4351,9 @@ class BusinessLayerTest {
         UUID reservationId = UUID.randomUUID();
         StockReservation reservation = new StockReservation(reservationId, landed.getMaterialId(), landed.getWarehouseId(),
                 order.getStockProjectId(), new BigDecimal("2"), "ACTIVE");
-        when(stockClient.reserve(eq(landed.getMaterialId()), any(), any(), any(), any())).thenReturn(reservation);
+        when(stockClient.reserve(eq(landed.getMaterialId()), any(), any(), any(), any(), any())).thenReturn(reservation);
         when(stockClient.findReservation(reservationId)).thenReturn(Optional.of(reservation));
-        when(stockClient.reserve(eq(lost.getMaterialId()), any(), any(), any(), any()))
+        when(stockClient.reserve(eq(lost.getMaterialId()), any(), any(), any(), any(), any()))
                 .thenThrow(new StockRejectedException("No stock", 409, StockRejectedException.INSUFFICIENT_STOCK, null));
 
         synchronizer.release(landed);
@@ -4335,35 +4413,35 @@ class BusinessLayerTest {
         verify(stockClient, never()).consume(partial.getStockReservationId());
         verify(stockClient).output(partial.getMaterialId(), partial.getWarehouseId(), project, new BigDecimal("3"), order.getCode(),
                 "Maintenance order " + order.getCode() + ", reservation " + partial.getStockReservationId() + " not consumed",
-                "mto-maintenance:" + partial.getId() + ":output");
+                StockOrigin.maintenanceOrder(order.getId(), order.getCode()), "mto-maintenance:" + partial.getId() + ":output");
 
         assertEquals(StockSyncStatus.RELEASED, untouched.getStockSyncStatus());
         verify(stockClient).release(untouched.getStockReservationId());
-        verify(stockClient, never()).output(eq(untouched.getMaterialId()), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(eq(untouched.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
 
         assertEquals(StockSyncStatus.CONSUMED, whole.getStockSyncStatus());
         verify(stockClient).consume(whole.getStockReservationId());
         verify(stockClient, never()).release(whole.getStockReservationId());
-        verify(stockClient, never()).output(eq(whole.getMaterialId()), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(eq(whole.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
 
         assertEquals(StockSyncStatus.CONSUMED, over.getStockSyncStatus());
         verify(stockClient).consume(over.getStockReservationId());
         verify(stockClient, never()).release(over.getStockReservationId());
         verify(stockClient).output(over.getMaterialId(), over.getWarehouseId(), project, new BigDecimal("1.5"), order.getCode(),
-                "Over-consumption beyond reservation " + over.getStockReservationId(), "mto-maintenance:" + over.getId() + ":output");
+                "Over-consumption beyond reservation " + over.getStockReservationId(), StockOrigin.maintenanceOrder(order.getId(), order.getCode()), "mto-maintenance:" + over.getId() + ":output");
 
         assertEquals(StockSyncStatus.CONSUMED, unreserved.getStockSyncStatus());
         assertNull(unreserved.getStockReservationId());
         verify(stockClient).output(unreserved.getMaterialId(), unreserved.getWarehouseId(), project, new BigDecimal("1"), order.getCode(),
-                "Maintenance order " + order.getCode(), "mto-maintenance:" + unreserved.getId() + ":output");
+                "Maintenance order " + order.getCode(), StockOrigin.maintenanceOrder(order.getId(), order.getCode()), "mto-maintenance:" + unreserved.getId() + ":output");
 
         assertEquals(StockSyncStatus.NOT_REQUESTED, idle.getStockSyncStatus());
-        verify(stockClient, never()).output(eq(idle.getMaterialId()), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(eq(idle.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
 
         verify(stockClient, times(2)).release(any());
         verify(stockClient, times(2)).consume(any());
-        verify(stockClient, times(3)).output(any(), any(), any(), any(), any(), any(), any());
-        verify(stockClient, never()).reserve(any(), any(), any(), any(), any());
+        verify(stockClient, times(3)).output(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).reserve(any(), any(), any(), any(), any(), any());
         List.of(partial, untouched, whole, over, unreserved, idle).forEach(line -> assertNull(line.getStockRequestInDoubt()));
         assertTrue(events.names().isEmpty(), "Nothing was left halfway: no material event");
         assertTrue(deferred.isEmpty());
@@ -4389,7 +4467,7 @@ class BusinessLayerTest {
         cut.setPlannedQuantity(new BigDecimal("10"));
         stockSays(stockClient, cut, "ACTIVE");
         doThrow(new StockUnavailableException("Read timed out")).when(stockClient)
-                .output(eq(cut.getMaterialId()), any(), any(), any(), any(), any(), any());
+                .output(eq(cut.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         // Stock ni siquiera dice como esta la reserva: no se ha hecho nada.
         MaintenanceMaterialUsage unasked = reservedLine(order, "3");
         unasked.setPlannedQuantity(new BigDecimal("10"));
@@ -4400,7 +4478,7 @@ class BusinessLayerTest {
         refused.setAllowOverConsumption(true);
         refused.setConsumedQuantity(new BigDecimal("1"));
         doThrow(new StockRejectedException("Insufficient stock", 409, StockRejectedException.INSUFFICIENT_STOCK, null)).when(stockClient)
-                .output(eq(refused.getMaterialId()), any(), any(), any(), any(), any(), any());
+                .output(eq(refused.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
 
         // La cancelacion no falla por ello: las lineas lo cuentan.
         assertDoesNotThrow(() -> synchronizer.releaseAll(order));
@@ -4421,14 +4499,14 @@ class BusinessLayerTest {
         assertEquals(3, events.names().size(), "Said once per line, not once per retry");
 
         // Stock vuelve. La primera: su reserva ya esta liberada, queda la salida, con la misma clave y el mismo cuerpo.
-        doNothing().when(stockClient).output(eq(cut.getMaterialId()), any(), any(), any(), any(), any(), any());
+        doNothing().when(stockClient).output(eq(cut.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         synchronizer.syncNow(cut);
         assertEquals(StockSyncStatus.CONSUMED, cut.getStockSyncStatus());
         assertNull(cut.getStockRequestInDoubt());
         verify(stockClient, times(1)).release(cut.getStockReservationId());
         verify(stockClient, times(3)).output(cut.getMaterialId(), cut.getWarehouseId(), project, new BigDecimal("3"), order.getCode(),
                 "Maintenance order " + order.getCode() + ", reservation " + cut.getStockReservationId() + " not consumed",
-                "mto-maintenance:" + cut.getId() + ":output");
+                StockOrigin.maintenanceOrder(order.getId(), order.getCode()), "mto-maintenance:" + cut.getId() + ":output");
 
         // La segunda: se libera y sale lo gastado, no se libera entera.
         org.mockito.Mockito.doReturn(Optional.of(new StockReservation(unasked.getStockReservationId(), unasked.getMaterialId(),
@@ -4438,10 +4516,10 @@ class BusinessLayerTest {
         verify(stockClient, times(1)).release(unasked.getStockReservationId());
         verify(stockClient, times(1)).output(unasked.getMaterialId(), unasked.getWarehouseId(), project, new BigDecimal("3"), order.getCode(),
                 "Maintenance order " + order.getCode() + ", reservation " + unasked.getStockReservationId() + " not consumed",
-                "mto-maintenance:" + unasked.getId() + ":output");
+                StockOrigin.maintenanceOrder(order.getId(), order.getCode()), "mto-maintenance:" + unasked.getId() + ":output");
 
         // La rechazada: un /sync a mano, con existencias ya, la saca.
-        doNothing().when(stockClient).output(eq(refused.getMaterialId()), any(), any(), any(), any(), any(), any());
+        doNothing().when(stockClient).output(eq(refused.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         synchronizer.syncNow(refused);
         assertEquals(StockSyncStatus.CONSUMED, refused.getStockSyncStatus());
 
@@ -4450,7 +4528,7 @@ class BusinessLayerTest {
         legacy.markReleased();
         synchronizer.syncNow(legacy);
         assertEquals(StockSyncStatus.RELEASED, legacy.getStockSyncStatus());
-        verify(stockClient, never()).output(eq(legacy.getMaterialId()), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(eq(legacy.getMaterialId()), any(), any(), any(), any(), any(), any(), any());
         verify(stockClient, never()).findReservation(legacy.getStockReservationId());
     }
 
@@ -4469,7 +4547,7 @@ class BusinessLayerTest {
         UUID reservationId = UUID.randomUUID();
         StockReservation reservation = new StockReservation(reservationId, reserving.getMaterialId(), reserving.getWarehouseId(),
                 order.getStockProjectId(), new BigDecimal("2"), "ACTIVE");
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenReturn(reservation);
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenReturn(reservation);
         when(stockClient.findReservation(reservationId)).thenReturn(Optional.of(reservation));
 
         synchronizer.releaseNow(reserving);
@@ -4496,16 +4574,16 @@ class BusinessLayerTest {
         MaintenanceMaterialUsage partial = reservedLine(order, "0.5");
         stockSays(stockClient, partial, "ACTIVE");
         doThrow(new StockUnavailableException("Read timed out")).doNothing()
-                .when(stockClient).output(any(), any(), any(), any(), any(), any(), any());
+                .when(stockClient).output(any(), any(), any(), any(), any(), any(), any(), any());
 
         synchronizer.consume(partial);
         assertEquals(StockRequestType.OUTPUT, partial.getStockRequestInDoubt());
         stockSays(stockClient, partial, "RELEASED");
         synchronizer.syncNow(partial);
 
-        verify(stockClient, never()).reserve(any(), any(), any(), any(), any());
+        verify(stockClient, never()).reserve(any(), any(), any(), any(), any(), any());
         verify(stockClient, times(2)).output(any(), any(), any(), eq(new BigDecimal("0.5")), any(), any(),
-                eq(MaterialStockSynchronizer.idempotencyKey(partial, StockRequestType.OUTPUT, null)));
+                any(), eq(MaterialStockSynchronizer.idempotencyKey(partial, StockRequestType.OUTPUT, null)));
         assertEquals(StockSyncStatus.CONSUMED, partial.getStockSyncStatus());
         assertNull(partial.getStockRequestInDoubt());
     }
@@ -4678,7 +4756,7 @@ class BusinessLayerTest {
         UUID project = UUID.randomUUID();
         order.setStockProjectId(project);
         UUID replacement = UUID.randomUUID();
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenReturn(new StockReservation(replacement, null, null, project, new BigDecimal("2"), "ACTIVE"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenReturn(new StockReservation(replacement, null, null, project, new BigDecimal("2"), "ACTIVE"));
 
         MaintenanceMaterialUsage alive = reservedLine(order, "0");
         UUID aliveId = alive.getStockReservationId();
@@ -4696,7 +4774,7 @@ class BusinessLayerTest {
         // Otra reserva y no un reintento de la liberada, asi que otra clave: la anterior va en ella.
         // Con la de aquella, stock devolveria la liberada.
         verify(stockClient).reserve(eq(released.getMaterialId()), eq(released.getWarehouseId()), eq(project), eq(new BigDecimal("2")),
-                eq(MaterialStockSynchronizer.idempotencyKey(released, StockRequestType.RESERVATION, releasedId)));
+                any(), eq(MaterialStockSynchronizer.idempotencyKey(released, StockRequestType.RESERVATION, releasedId)));
 
         // Un cierre rechazado que llego a consumir la reserva: sigue siendo la de la linea, y se liquida al completar.
         MaintenanceMaterialUsage consumed = reservedLine(order, "3");
@@ -4707,9 +4785,9 @@ class BusinessLayerTest {
         assertEquals(StockSyncStatus.RESERVED, consumed.getStockSyncStatus());
         assertEquals(consumedId, consumed.getStockReservationId());
 
-        verify(stockClient, times(1)).reserve(any(), any(), any(), any(), any());
+        verify(stockClient, times(1)).reserve(any(), any(), any(), any(), any(), any());
         verify(stockClient, never()).consume(any());
-        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any());
+        verify(stockClient, never()).output(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -4720,7 +4798,7 @@ class BusinessLayerTest {
         MaintenanceOrder order = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.PLANNED);
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage line = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockRejectedException(
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockRejectedException(
                 "mto-stock rejected 'reserve 2 of GA70' with 409 STK-001: Insufficient available stock", 409, "STK-001", null));
 
         synchronizer.reserveAll(order);
@@ -4744,7 +4822,7 @@ class BusinessLayerTest {
         MaintenanceMaterialUsage first = line(order);
         MaintenanceMaterialUsage second = line(order);
         when(stockClient.findProjectIdByCode("EP-6")).thenReturn(Optional.of(project));
-        when(stockClient.reserve(any(), any(), eq(project), any(), any()))
+        when(stockClient.reserve(any(), any(), eq(project), any(), any(), any()))
                 .thenAnswer(invocation -> new StockReservation(UUID.randomUUID(), null, null, project, invocation.getArgument(3), "ACTIVE"));
 
         synchronizer.reserveAll(order);
@@ -4768,7 +4846,7 @@ class BusinessLayerTest {
         doReturn(Optional.empty()).when(stockClient).findProjectIdByCode("EP-7");
         synchronizer.syncNow(waiting);
         assertEquals(StockSyncStatus.NOT_REQUESTED, waiting.getStockSyncStatus());
-        verify(stockClient, times(2)).reserve(any(), any(), any(), any(), any());
+        verify(stockClient, times(2)).reserve(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -5344,13 +5422,13 @@ class BusinessLayerTest {
         order.setStockProjectId(UUID.randomUUID());
 
         MaintenanceMaterialUsage rejected = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockRejectedException("Insufficient stock", 409, "STK-001", null));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockRejectedException("Insufficient stock", 409, "STK-001", null));
         synchronizer.reserve(rejected);
 
         MaintenanceMaterialUsage inDoubt = line(order);
         org.mockito.Mockito.reset(stockClient);
         when(stockClient.isEnabled()).thenReturn(true);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("Read timed out"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("Read timed out"));
         synchronizer.reserve(inDoubt);
 
         MaintenanceOrder withoutProject = order(MaintenanceOrderType.PREVENTIVE, MaintenanceOrderStatus.PLANNED);
@@ -5390,13 +5468,13 @@ class BusinessLayerTest {
         order.setStockProjectId(UUID.randomUUID());
         MaintenanceMaterialUsage line = line(order);
 
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("Connection refused"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("Connection refused"));
         synchronizer.reserve(line);
         // Lo que hace el reintento automatico cada 5 minutos mientras stock sigue caido, con el texto que toque.
         assertThrows(StockUnavailableException.class, () -> synchronizer.syncNow(line));
         org.mockito.Mockito.reset(stockClient);
         when(stockClient.isEnabled()).thenReturn(true);
-        when(stockClient.reserve(any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("CircuitBreaker 'stock' is OPEN"));
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any())).thenThrow(new StockUnavailableException("CircuitBreaker 'stock' is OPEN"));
         assertThrows(StockUnavailableException.class, () -> synchronizer.syncNow(line));
 
         assertEquals(List.of("material.in-doubt"), events.names(), "One failure, however many rounds it takes stock to come back");
@@ -5406,7 +5484,7 @@ class BusinessLayerTest {
         org.mockito.Mockito.reset(stockClient);
         when(stockClient.isEnabled()).thenReturn(true);
         UUID reservation = UUID.randomUUID();
-        when(stockClient.reserve(any(), any(), any(), any(), any()))
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new StockReservation(reservation, line.getMaterialId(), line.getWarehouseId(), order.getStockProjectId(), new BigDecimal("2"), "ACTIVE"));
         synchronizer.syncNow(line);
         assertEquals(StockSyncStatus.RESERVED, line.getStockSyncStatus());
@@ -5417,7 +5495,7 @@ class BusinessLayerTest {
 
         // Un rechazo repetido tampoco se repite, salvo que cambie el motivo.
         MaintenanceMaterialUsage rejected = line(order);
-        when(stockClient.reserve(any(), any(), any(), any(), any()))
+        when(stockClient.reserve(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new StockRejectedException("Insufficient stock", 409, "STK-001", null))
                 .thenThrow(new StockRejectedException("Insufficient stock", 409, "STK-001", null))
                 .thenThrow(new StockRejectedException("Material retired", 422, "STK-422", null));

@@ -1,5 +1,6 @@
 package com.alejandro.mtomaintenance.application.service.impl;
 
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceMaterialUsage;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.StockRequestType;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.StockSyncStatus;
@@ -48,6 +49,7 @@ final class StockLine {
     private final String unit;
     private final BigDecimal plannedQuantity;
     private final BigDecimal consumedQuantity;
+    private final UUID orderId;
     private final String orderCode;
     private final UUID stockProjectId;
 
@@ -66,6 +68,7 @@ final class StockLine {
         this.plannedQuantity = usage.getPlannedQuantity();
         this.consumedQuantity = usage.getConsumedQuantity();
         // La orden se lee aqui, en el hilo de la transaccion: si fuera un proxy, se inicializa ahora.
+        this.orderId = usage.getOrder().getId();
         this.orderCode = usage.getOrder().getCode();
         this.stockProjectId = usage.getOrder().getStockProjectId();
         this.reservationId = usage.getStockReservationId();
@@ -221,8 +224,17 @@ final class StockLine {
         return consumedQuantity;
     }
 
+    UUID orderId() {
+        return orderId;
+    }
+
     String orderCode() {
         return orderCode;
+    }
+
+    /** La orden de la linea como origen de sus reservas y sus salidas en mto-stock: su id y su codigo. */
+    StockOrigin origin() {
+        return StockOrigin.maintenanceOrder(orderId, orderCode);
     }
 
     UUID stockProjectId() {
