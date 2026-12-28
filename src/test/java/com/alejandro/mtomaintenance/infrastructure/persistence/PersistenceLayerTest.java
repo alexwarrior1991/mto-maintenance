@@ -435,7 +435,7 @@ class PersistenceLayerTest extends PostgreSQLTestContainer {
         assetRepository.saveAll(List.of(neverDone, recent, overdue, noInterval));
         entityManager.flush();
 
-        List<CatenaryAsset> due = assetRepository.findAll(CatenaryAssetSpecification.trackIdEquals(trackId)
+        List<CatenaryAsset> due = assetRepository.findAll(CatenaryAssetSpecification.onTrack(trackId)
                 .and(CatenaryAssetSpecification.preventiveDueBefore(Instant.now())), Sort.by("code"));
 
         assertEquals(List.of("SEC-NEVER-" + suffix, "SEC-OVERDUE-" + suffix), due.stream().map(CatenaryAsset::getCode).toList());
@@ -548,7 +548,7 @@ class PersistenceLayerTest extends PostgreSQLTestContainer {
         List<CatenaryAsset> byName = assetRepository.findAll(CatenaryAssetSpecification.nameContains(shared)
                 .and(CatenaryAssetSpecification.typeEquals(CatenaryAssetType.PROFILE)), Sort.by("trackId"));
         List<CatenaryAsset> onTrackTwo = assetRepository.findAll(CatenaryAssetSpecification.nameContains(shared)
-                .and(CatenaryAssetSpecification.trackIdEquals(trackTwo)), Sort.by("code"));
+                .and(CatenaryAssetSpecification.onTrack(trackTwo)), Sort.by("code"));
         List<CatenaryAsset> partial = assetRepository.findAll(
                 CatenaryAssetSpecification.nameContains("3-2.01-" + suffix.toUpperCase()), Sort.by("code"));
 
@@ -557,6 +557,31 @@ class PersistenceLayerTest extends PostgreSQLTestContainer {
         assertEquals(trackTwo, onTrackTwo.getFirst().getTrackId());
         assertEquals(List.of("13-2.01-" + suffix), partial.stream().map(CatenaryAsset::getName).toList(),
                 "El filtro es parcial y no distingue mayusculas");
+    }
+
+    /** Un aislador entre dos vias, o un seccionador en paralelo, sale buscando por cualquiera de las dos, y una sola vez. */
+    @Test
+    void anAssetThatJoinsTwoTracksIsFoundOnBoth() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        long trackOne = System.nanoTime();
+        long trackTwo = trackOne + 1;
+        assetRepository.save(profile("12-1.01-" + suffix, trackOne, "12000"));
+        assetRepository.save(profile("12-2.01-" + suffix, trackTwo, "12000"));
+        assetRepository.save(insulator("SI W31-W41-" + suffix, trackTwo, trackOne, "12050", "12090"));
+        assetRepository.save(insulator("SI W51-" + suffix, trackTwo, null, "12150", "12150"));
+        assetRepository.save(disconnector("NAT-NS3-" + suffix, trackOne, trackTwo, "12060", 51L, 6L));
+        entityManager.flush();
+
+        assertEquals(List.of("12-1.01-" + suffix, "NAT-NS3-" + suffix, "SI W31-W41-" + suffix), namesOnTrack(trackOne));
+        assertEquals(List.of("12-2.01-" + suffix, "NAT-NS3-" + suffix, "SI W31-W41-" + suffix, "SI W51-" + suffix), namesOnTrack(trackTwo));
+        assertEquals(List.of("SI W31-W41-" + suffix), assetRepository.findAll(CatenaryAssetSpecification.onTrack(trackOne)
+                .and(CatenaryAssetSpecification.typeEquals(CatenaryAssetType.SECTION_INSULATOR))).stream().map(CatenaryAsset::getName).toList());
+        assertEquals(List.of(), assetRepository.findAll(CatenaryAssetSpecification.onTrack(trackOne + 2)));
+        assertEquals(assetRepository.count(), assetRepository.count(CatenaryAssetSpecification.onTrack(null)), "sin via no filtra");
+    }
+
+    private List<String> namesOnTrack(long trackId) {
+        return assetRepository.findAll(CatenaryAssetSpecification.onTrack(trackId), Sort.by("name")).stream().map(CatenaryAsset::getName).toList();
     }
 
     private static CatenaryAsset profile(String name, long trackId, String kp) {

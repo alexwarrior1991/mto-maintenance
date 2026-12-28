@@ -22,8 +22,18 @@ public final class CatenaryAssetSpecification {
         return SpecificationUtils.equalsEnum("type", type);
     }
 
-    public static Specification<CatenaryAsset> trackIdEquals(Long trackId) {
-        return SpecificationUtils.equalsLong("trackId", trackId);
+    /**
+     * Activos de esa via, y los que la unen con otra: un aislador entre dos vias, o un seccionador que pone dos en
+     * paralelo, esta en las dos, como en los informes por via. Solo con la suya, quien busca por la otra no lo ve.
+     */
+    public static Specification<CatenaryAsset> onTrack(Long trackId) {
+        if (trackId == null) {
+            return SpecificationUtils.alwaysTrue();
+        }
+
+        return (root, query, criteriaBuilder) -> criteriaBuilder.or(
+                criteriaBuilder.equal(root.get("trackId"), trackId),
+                criteriaBuilder.equal(root.get("connectedTrackId"), trackId));
     }
 
     public static Specification<CatenaryAsset> stationIdEquals(Long stationId) {
@@ -57,7 +67,7 @@ public final class CatenaryAssetSpecification {
         return SpecificationUtils.between("startKp", from, to);
     }
 
-    /** Aisladores que conectan con esta via, por su via secundaria. */
+    /** Los que conectan con esta via, solo por su via secundaria. */
     public static Specification<CatenaryAsset> connectedTrackIdEquals(Long connectedTrackId) {
         return SpecificationUtils.equalsLong("connectedTrackId", connectedTrackId);
     }

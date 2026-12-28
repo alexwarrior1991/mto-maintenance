@@ -13,8 +13,10 @@ GET/POST        /assets                       type, trackId, stationId, executio
                                               connectedTrackId, switchCode
                                               name: natural name (profile 12-2.27, disconnector HSA-NS5), partial and case insensitive;
                                               unique only together with trackId
-                                              connectedTrackId / switchCode: section insulators only — the track it connects with, and
-                                              the turnout it sits on (W31, partial and case insensitive)
+                                              trackId: the assets on that track, also those that join it to another one (a section
+                                              insulator between two tracks, a disconnector in parallel), as in the reports by track
+                                              connectedTrackId: only by that secondary track; switchCode: section insulators only — the
+                                              turnout it sits on (W31, partial and case insensitive)
 GET/PUT/DELETE  /assets/{id}                  DELETE disables
 GET             /assets/{id}/orders | /revisions
                                               orders, tasks, inspections and defects embed the asset as a summary: id, code, name,

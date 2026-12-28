@@ -90,6 +90,8 @@ public class CatenaryAssetController {
     @GetMapping
     public ResponseEntity<PageResponse<CatenaryAssetResponse>> search(
             @RequestParam(required = false) CatenaryAssetType type,
+            @Parameter(description = "Assets on this track, its own or the other one of an asset that joins two "
+                    + "(a section insulator between tracks, a disconnector in parallel).")
             @RequestParam(required = false) Long trackId,
             @RequestParam(required = false) Long stationId,
             @RequestParam(required = false) Long executionPackageId,
@@ -102,7 +104,7 @@ public class CatenaryAssetController {
             @RequestParam(required = false) BigDecimal kpFrom,
             @RequestParam(required = false) BigDecimal kpTo,
             @Parameter(description = "ISO-8601 instant") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant preventiveDueBefore,
-            @Parameter(description = "Section insulators connecting with this track, matched on their secondary track.")
+            @Parameter(description = "Assets connecting with this track, matched only on their secondary track.")
             @RequestParam(required = false) Long connectedTrackId,
             @Parameter(description = "Section insulators sitting on a turnout with this code (W31). Partial and case insensitive.")
             @RequestParam(required = false) String switchCode,
