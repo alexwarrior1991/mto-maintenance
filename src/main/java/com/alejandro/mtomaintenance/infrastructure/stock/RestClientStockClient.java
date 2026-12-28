@@ -1,6 +1,7 @@
 package com.alejandro.mtomaintenance.infrastructure.stock;
 
 import com.alejandro.mtomaintenance.application.dto.stock.StockMaterial;
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.application.dto.stock.StockReservation;
 import com.alejandro.mtomaintenance.application.exception.StockRejectedException;
 import com.alejandro.mtomaintenance.application.exception.StockUnavailableException;
@@ -128,12 +129,14 @@ public class RestClientStockClient implements StockClient {
      * es el mismo; si no, responde 409 {@code IDEM-001}.
      */
     @Override
-    public StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String idempotencyKey) {
+    public StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, StockOrigin origin,
+                                    String idempotencyKey) {
         return call("reserve " + quantity + " of " + materialId, () -> {
             ReservationPayload payload = restClient.post()
                     .uri(RESERVATIONS)
                     .headers(headers -> idempotent(headers, idempotencyKey))
-                    .body(Map.of("materialId", materialId, "warehouseId", warehouseId, "projectId", projectId, "quantity", quantity))
+                    .body(Map.of("materialId", materialId, "warehouseId", warehouseId, "projectId", projectId, "quantity", quantity,
+                            "origin", originBody(origin)))
                     .retrieve()
                     .body(ReservationPayload.class);
             if (payload == null) {
@@ -159,10 +162,18 @@ public class RestClientStockClient implements StockClient {
         });
     }
 
+    /**
+     * El origen de una reserva o de una salida, con sus tres claves: stock rechaza (400) uno a medias.
+     * No cuenta en la huella de idempotencia de stock, así que el cuerpo de un reintento sigue siendo el mismo.
+     */
+    private static Map<String, Object> originBody(StockOrigin origin) {
+        return Map.of("type", origin.type(), "id", origin.id(), "code", origin.code());
+    }
+
     /** Sin {@code occurredAt}, por lo mismo que {@link #reserve} va sin {@code reservedAt}. */
     @Override
     public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                       String idempotencyKey) {
+                       StockOrigin origin, String idempotencyKey) {
         call("output " + quantity + " of " + materialId, () -> {
             Map<String, Object> body = new java.util.HashMap<>();
             body.put("materialId", materialId);
@@ -171,6 +182,7 @@ public class RestClientStockClient implements StockClient {
             body.put("quantity", quantity);
             body.put("externalReference", externalReference);
             body.put("notes", notes);
+            body.put("origin", originBody(origin));
             restClient.post().uri(OUTPUTS).headers(headers -> idempotent(headers, idempotencyKey)).body(body).retrieve().toBodilessEntity();
             return null;
         });

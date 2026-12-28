@@ -369,7 +369,13 @@ that reservation is (`findReservation`), so a retry never consumes or releases t
 `docs/02-domain-model.md`). A reservation or an output whose answer was lost cannot be asked about, so
 `reserve` and `output` carry an `Idempotency-Key` (`MaterialStockSynchronizer.idempotencyKey`: the line,
 the request and, for `reserve`, the previous reservation — never the body), and stock returns what it
-already did instead of doing it twice. The line marks the request in doubt before sending it
+already did instead of doing it twice. Both also say the order they come from, `origin {type:
+"MAINTENANCE_ORDER", id, code}` (`StockOrigin`, built by `StockLine.origin()` from the id and the code of
+the line's order, copied in the transaction thread like `orderCode`; the three keys or none), which is
+what the warehouse screens link to the order: `mto-stock` does not count it in the fingerprint of a
+retry, so it was added without touching the key, the `externalReference` (the order code) or the notes,
+and a consumed reservation (`POST /reservations/{id}/consume`, no body) gives its origin to the output
+stock writes. The line marks the request in doubt before sending it
 (`stockRequestInDoubt`, `V12`), and anything done next with it against stock — `sync`, `start`,
 `complete`, `cancel`, removing it — first repeats that request with the same key and body
 (`confirmReservation`, or `settle` for an output). Meanwhile what travels in it cannot change: the

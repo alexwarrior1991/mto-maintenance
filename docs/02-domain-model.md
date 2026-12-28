@@ -497,6 +497,17 @@ without an answer in `stockRequestInDoubt` (`RESERVATION` or `OUTPUT`) until sto
   stock project (409 `MAT-001`). With another body under the same key stock would answer 409
   `IDEM-001`; if that ever happens the line is left `REJECTED` with the reason, and whatever the lost
   request created is for the warehouse to look at.
+- Both requests say which order they come from: `origin {type: "MAINTENANCE_ORDER", id, code}`, the
+  id and the code of the line's order (`StockOrigin`, from `StockLine.origin()`), which is what the
+  warehouse screens show next to a reservation and a movement, with the link to the order
+  (`/mantenimiento/ordenes/{id}`). The three keys always travel together (stock answers 400 to a
+  partial origin). It is an addition: the key, the `externalReference` of an output (the order code)
+  and its notes are the ones of before, and `mto-stock` leaves `origin` out of the fingerprint it
+  compares a retry with (`@IdempotencyIgnored` there), so a request left in doubt before this
+  version is repeated with `origin` and still gets back what it created, not a 409 `IDEM-001`. A
+  reservation this service consumes whole goes through `POST /reservations/{id}/consume`, which has
+  no body: the output stock writes for it inherits the origin of the reservation. A `mto-stock` that
+  does not know the key ignores it. Reservations and movements of before stay without origin.
 - Stock remembers a key for 30 days (`app.idempotency.retention` there). `FAILED` lines are retried on
   their own every 5 minutes (`app.stock.sync-retry.*`, `StockSyncRetryService`), exactly like a
   `sync`, so a request in doubt is settled within minutes of stock answering again; each round stops

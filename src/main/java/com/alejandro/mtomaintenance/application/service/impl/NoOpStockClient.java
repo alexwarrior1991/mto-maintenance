@@ -1,6 +1,7 @@
 package com.alejandro.mtomaintenance.application.service.impl;
 
 import com.alejandro.mtomaintenance.application.dto.stock.StockMaterial;
+import com.alejandro.mtomaintenance.application.dto.stock.StockOrigin;
 import com.alejandro.mtomaintenance.application.dto.stock.StockReservation;
 import com.alejandro.mtomaintenance.application.service.StockClient;
 import org.slf4j.Logger;
@@ -53,7 +54,8 @@ class NoOpStockClient implements StockClient {
     }
 
     @Override
-    public StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String idempotencyKey) {
+    public StockReservation reserve(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, StockOrigin origin,
+                                    String idempotencyKey) {
         throw new UnsupportedOperationException("stock client is disabled");
     }
 
@@ -69,7 +71,7 @@ class NoOpStockClient implements StockClient {
 
     @Override
     public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                       String idempotencyKey) {
+                       StockOrigin origin, String idempotencyKey) {
         throw new UnsupportedOperationException("stock client is disabled");
     }
 }
