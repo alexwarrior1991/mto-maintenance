@@ -164,7 +164,7 @@ class CatenaryAssetServiceImpl implements CatenaryAssetService {
                                                       Instant preventiveDueBefore, Long connectedTrackId, String switchCode,
                                                       Pageable pageable) {
         Specification<CatenaryAsset> specification = CatenaryAssetSpecification.typeEquals(type)
-                .and(CatenaryAssetSpecification.trackIdEquals(trackId))
+                .and(CatenaryAssetSpecification.onTrack(trackId))
                 .and(CatenaryAssetSpecification.stationIdEquals(stationId))
                 .and(CatenaryAssetSpecification.executionPackageIdEquals(executionPackageId))
                 .and(CatenaryAssetSpecification.enabledEquals(enabled))
