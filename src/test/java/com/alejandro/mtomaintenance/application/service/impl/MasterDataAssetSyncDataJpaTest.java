@@ -780,10 +780,57 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
     }
 
     /**
+     * Uno que solo tiene estacion (los de los porticos de una subestacion, los de una cochera) es del
+     * paquete de ella, que su evento lleva: sin el, no salia al buscar activos por paquete. Es el ultimo
+     * recurso: con poste o con via manda el de ellos, tambien si aun no ha llegado, y la via nunca sale
+     * de la estacion. Al volver a quedarse solo con la estacion, vuelve a ser del paquete de ella.
+     */
+    @Test
+    void aDisconnectorWithOnlyItsStationIsOfThePackageOfTheStation() {
+        MasterDataEventHandler dispatcher = dispatcher();
+        long trackId = System.nanoTime();
+        long profileId = trackId + 7;
+        String only = "d-station-only-" + trackId;
+        MasterDataChangedMessage stationOnly = message(UUID.randomUUID(), MasterDataEntityNames.DISCONNECTOR, only,
+                MasterDataOperation.UPDATED, Map.of("id", only, "name", "PST-F1.1",
+                        "station", Map.of("id", 9, "name", "PST", "executionPackageId", 14)));
+
+        dispatcher.handle(stationOnly, new MasterDataEventContext(1L));
+        entityManager.clear();
+        assertEquals(14L, asset(only).getExecutionPackageId());
+        assertEquals(9L, asset(only).getStationId());
+        assertNull(asset(only).getTrackId(), "The station never gives a track");
+        assertNull(asset(only).getStartKp());
+
+        // La estacion pasa a otro paquete, y su seccionador se vuelve a publicar con el nuevo.
+        dispatcher.handle(withStationPackage(stationOnly, 15L), new MasterDataEventContext(2L));
+        entityManager.clear();
+        assertEquals(15L, asset(only).getExecutionPackageId());
+
+        // Con via, el paquete es el de ella: ninguno mientras no se sepa, y no el de la estacion.
+        dispatcher.handle(withStationPackage(poleLessDisconnectorMessage(only, trackId, "120"), 15L), new MasterDataEventContext(3L));
+        entityManager.clear();
+        assertNull(asset(only).getExecutionPackageId(), "The package of its track, which is not known yet");
+        dispatcher.handle(trackProfileMessage(profileId, trackId, 6L, MasterDataOperation.CREATED), new MasterDataEventContext(3L));
+        entityManager.clear();
+        assertEquals(6L, asset(only).getExecutionPackageId());
+
+        // En un poste, el de su perfil.
+        dispatcher.handle(withStationPackage(disconnectorMessage(only, profileId), 15L), new MasterDataEventContext(4L));
+        entityManager.clear();
+        assertEquals(6L, asset(only).getExecutionPackageId());
+
+        dispatcher.handle(stationOnly, new MasterDataEventContext(5L));
+        entityManager.clear();
+        assertNull(asset(only).getTrackId());
+        assertEquals(14L, asset(only).getExecutionPackageId());
+    }
+
+    /**
      * mto-configuration deja la estacion del seccionador opcional: uno en plena via, en una zona
      * neutra o en una subestacion llega con {@code station} a null. El activo se queda sin estacion
      * (uno que la tenia la pierde), y su via y su paquete siguen saliendo de su poste o de su via,
-     * nunca de la estacion.
+     * no de la estacion.
      */
     @Test
     void aDisconnectorWithoutAStationKeepsTheLocationOfItsPoleOrItsTrack() {
@@ -1585,6 +1632,16 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
     private static MasterDataChangedMessage withoutStation(MasterDataChangedMessage message) {
         Map<String, Object> values = new HashMap<>(message.data().values());
         values.put("station", null);
+        return new MasterDataChangedMessage(message.operationId(), message.referenceId(), message.origin(),
+                message.creationDate(), message.eventType(),
+                new MasterDataChangedEvent(message.data().entityName(), message.data().entityId(),
+                        message.data().operation(), values), message.messageHash());
+    }
+
+    /** El mismo mensaje con el paquete de su estacion, como lo publica mto-configuration. */
+    private static MasterDataChangedMessage withStationPackage(MasterDataChangedMessage message, long executionPackageId) {
+        Map<String, Object> values = new HashMap<>(message.data().values());
+        values.put("station", Map.of("id", 9, "name", "PST", "executionPackageId", executionPackageId));
         return new MasterDataChangedMessage(message.operationId(), message.referenceId(), message.origin(),
                 message.creationDate(), message.eventType(),
                 new MasterDataChangedEvent(message.data().entityName(), message.data().entityId(),

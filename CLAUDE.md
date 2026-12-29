@@ -115,11 +115,12 @@ profile, and its track too unless its event brings its own (`ownTrack`, `V14`: i
 it may hang from the pole of one track and switch another), and an insulator or a disconnector
 without a pole (which brings its own kp and track since `V26` of `mto-configuration`) its package
 from the profiles of its track, because the source publishes no package for them
-(`docs/06-messaging.md`). A disconnector that puts
+(`docs/06-messaging.md`); a disconnector with neither a pole nor a track, and only it, is of the package of its
+station (`station.executionPackageId`). A disconnector that puts
 two tracks in parallel also brings the other one (`connectedTrackId`, `V27` of `mto-configuration`),
 in the same column as an insulator's; `GET /assets?trackId=` finds an asset on either of its two tracks
 (`CatenaryAssetSpecification.onTrack`), as the reports by track do. A disconnector may belong to no station (`station: null`, on open
-track, in a neutral section or a substation): its location never comes from the station. A `SECTION_INSULATOR`
+track, in a neutral section or a substation): its track never comes from the station. A `SECTION_INSULATOR`
 carries besides its two tracks, its `installationType` (`TRACK_CONNECTION` / `IN_TRACK`) and its
 turnouts (`catenary_asset_switch`: `W31` at its kp with its `1:9` rate) — a turnout is part of the
 insulator, not an asset of its own, so there is no new `CatenaryAssetType`. A `MaintenanceOrder`
