@@ -136,7 +136,9 @@ is SQL outside Hibernate, so the `_aud` twins show the holes until the next chan
 
 A disconnector without a pole (`profile_source_id` null) brings its own kp and track since `V26` of
 `mto-configuration`, and takes the package of its track like an insulator. No schema change either:
-it is the same `track_id`, `start_kp`/`end_kp` and `execution_package_id`.
+it is the same `track_id`, `start_kp`/`end_kp` and `execution_package_id`. One with neither a pole
+nor a track has only its station: its `execution_package_id` is the station's, which its event carries
+(`station.executionPackageId`), and its `track_id` stays empty.
 
 A disconnector that puts two tracks in parallel brings, since `V27` of `mto-configuration`, the other
 track it joins (on a pole or without one). It goes to `connected_track_id`, which `V7` added for the

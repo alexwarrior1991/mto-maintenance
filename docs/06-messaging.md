@@ -85,7 +85,7 @@ applied. The purge logs what it deleted and counts it in `inbox.messages.purged{
 | Entity | Handler | Effect |
 |---|---|---|
 | `profile` | `ProfileMasterDataHandler` | Upsert `PROFILE` (`PRF-<id>`, name = `profileId`, kp, `track.id`, `track.executionPackageId`, `sectionings[].code` joined), then passes its track and package on to its disconnectors and its package to the insulators of its track / deactivate on `DELETED` |
-| `disconnector` | `DisconnectorMasterDataHandler` | Upsert `DISCONNECTOR` (`DSC-<id>`, `station.id` or none; on a pole `profile.id` and `profile.kp`, and `track.id` when it switches another track than its pole's; without one its own `kp` and `track.id`; `connectedTrack.id` either way; `driveType` `MOTOR`/`MANUAL`, anything else stored as nothing; `disconnectorFunction.code` as it comes, trimmed, blank stored as nothing), then takes the package from its profile, and the track too unless it brought its own, or without a pole the package of its track / deactivate |
+| `disconnector` | `DisconnectorMasterDataHandler` | Upsert `DISCONNECTOR` (`DSC-<id>`, `station.id` or none; on a pole `profile.id` and `profile.kp`, and `track.id` when it switches another track than its pole's; without one its own `kp` and `track.id`; `connectedTrack.id` either way; `driveType` `MOTOR`/`MANUAL`, anything else stored as nothing; `disconnectorFunction.code` as it comes, trimmed, blank stored as nothing), then takes the package from its profile, and the track too unless it brought its own, or without a pole the package of its track, or with neither the one of its station (`station.executionPackageId`) / deactivate |
 | `section-insulator` | `SectionInsulatorMasterDataHandler` | Upsert `SECTION_INSULATOR` (`SIN-<id>`, `station.id`, `enabled`, `installationType`, `track.id`, `connectedTrack.id`, kp range) **plus its `switches[]` into `catenary_asset_switch`**, then takes the package of the profiles of its track / deactivate |
 | `track` | `TrackMasterDataHandler` | `DELETED` only: `deactivateByTrack(trackId)` |
 | `execution-package`, `station`, `cantilever`, `steady-arm`, `track-access-point` (`V28` of `mto-configuration`, for `mto-resources`) | none | logged and ignored |
@@ -142,8 +142,13 @@ The contract leaves two holes that maintenance fills from its own rows, without 
   clears it. Its **station is optional** at the source: one on open track, in a neutral section
   or in a substation belongs to none and arrives with `station: null` (never together with no
   `profile` and no `track`: the source requires one of the three). The asset is stored without a
-  station, one that had a station loses it, and nothing here takes the track or the package from
-  the station;
+  station, one that had a station loses it, and nothing here takes the track from the station. The
+  **package** of the station (`station.executionPackageId`, a key the event gained later) is the last
+  resort: it is only for a disconnector with neither a pole nor a track (on the portals of a
+  substation, in a depot), which nothing else places in a package. With a pole or a track theirs
+  rules, even while it is not known yet. An event without the key leaves such an asset without a
+  package, as before: **those stored earlier get it by republishing `disconnector` once** from
+  `mto-configuration`, and a station that moves to another package republishes its disconnectors;
 - a **section insulator** event carries its track and the one it connects to, but not the package.
   It is the package of its track, which every profile of that track carries
   (`track.executionPackageId`).
@@ -163,7 +168,7 @@ disconnectors from the progress report by track), from the searches by package o
 the `EP-<package>` stock project of their orders. `V9` filled what was already stored, including
 orders, defects and inspections created with the hole. Like the upsert, none of this leaves an
 Envers revision. A disconnector whose profile never arrives keeps both empty, and one without a pole
-or a track has no package. A disconnector that leaves its pole changes rule on the next event: its
+or a track is of the package of its station. A disconnector that leaves its pole changes rule on the next event: its
 own kp and track replace the profile's, and the package is that of its new track, never the old one.
 
 A consequence: a track deleted at the source now also disables the disconnectors on it
