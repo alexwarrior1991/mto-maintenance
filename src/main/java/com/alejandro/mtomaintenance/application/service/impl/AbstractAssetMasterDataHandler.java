@@ -47,6 +47,7 @@ abstract class AbstractAssetMasterDataHandler implements MasterDataEntityHandler
      * @param startKp y {@code endKp} delimitan el activo a lo largo de la via. Lo que esta en un
      *                punto los trae iguales; un aislador sobre una conexion entre vias abarca desde
      *                la primera de sus agujas hasta la ultima
+     * @param orderInTrack y {@code cantileverCount} son de un perfil (V31); null en lo demas
      */
     protected record AssetSnapshot(
             CatenaryAssetType type,
@@ -64,8 +65,19 @@ abstract class AbstractAssetMasterDataHandler implements MasterDataEntityHandler
             List<SwitchSnapshot> switches,
             boolean enabled,
             DisconnectorDriveType driveType,
-            String disconnectorFunction
+            String disconnectorFunction,
+            Integer orderInTrack,
+            Integer cantileverCount
     ) {
+
+        /** Lo que no es un perfil no tiene puesto en su via ni mensulas. */
+        AssetSnapshot(CatenaryAssetType type, String codePrefix, String name, Long executionPackageId, Long trackId, Long connectedTrackId,
+                      Long stationId, BigDecimal startKp, BigDecimal endKp, String profileSourceId, String sectioning,
+                      SectionInsulatorInstallation installationType, List<SwitchSnapshot> switches, boolean enabled,
+                      DisconnectorDriveType driveType, String disconnectorFunction) {
+            this(type, codePrefix, name, executionPackageId, trackId, connectedTrackId, stationId, startKp, endKp, profileSourceId, sectioning,
+                    installationType, switches, enabled, driveType, disconnectorFunction, null, null);
+        }
 
         /**
          * Si la via es del propio activo aunque cuelgue de un poste (V14): un seccionador en un poste
@@ -170,7 +182,7 @@ abstract class AbstractAssetMasterDataHandler implements MasterDataEntityHandler
                     snapshot.profileSourceId(), snapshot.sectioning(),
                     snapshot.installationType() == null ? null : snapshot.installationType().name(),
                     snapshot.driveType() == null ? null : snapshot.driveType().name(),
-                    snapshot.disconnectorFunction(),
+                    snapshot.disconnectorFunction(), snapshot.orderInTrack(), snapshot.cantileverCount(),
                     snapshot.enabled(), context.sequenceNumber());
         } catch (DataIntegrityViolationException exception) {
             // El choque realista es con uq_catenary_asset_code: alguien creo a mano un activo con ese

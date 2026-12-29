@@ -3,8 +3,11 @@ package com.alejandro.mtomaintenance.application.service.impl;
 import com.alejandro.mtomaintenance.application.dto.inspection.InspectionTemplateUpdateRequest;
 import com.alejandro.mtomaintenance.application.dto.inspection.InspectionTemplateRequest;
 import com.alejandro.mtomaintenance.application.dto.inspection.InspectionTemplateItemRequest;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter.DefectSituation;
 import com.alejandro.mtomaintenance.application.dto.tasktype.MaintenanceTaskTypeUpdateRequest;
 import com.alejandro.mtomaintenance.application.exception.ScopeException;
+import com.alejandro.mtomaintenance.domain.model.AssetCheckState;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.UnavailablePeriod;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.TaskEquipment;
 import java.util.EnumSet;
@@ -25,6 +28,7 @@ import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CrewPerson
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.FleetVehicle;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceInstrument;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceShiftVehicle;
+import com.alejandro.mtomaintenance.support.OverviewSamples;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -5215,6 +5219,28 @@ class BusinessLayerTest {
         assertEquals("monthly-report-2026-01-ep6", MonthlyReportLayout.of(monthlyReport(6L), AT_UTC).fileBaseName());
         assertEquals("monthly-report-2026-01", MonthlyReportLayout.of(monthlyReport(null), AT_UTC).fileBaseName());
         assertEquals(ReportDocument.Layout.PORTRAIT, MonthlyReportLayout.of(monthlyReport(6L), AT_UTC).layout());
+    }
+
+    @Test
+    void theDashboardAndTheMapSayInTheirNameAndTheirSubtitleWhatTheyShow() {
+        ReportDocument dashboard = DashboardReportLayout.of(OverviewSamples.dashboard(), OverviewSamples.map(), AT_UTC);
+        assertEquals("maintenance-dashboard-2026-01-01-2026-03-31", dashboard.fileBaseName());
+        assertEquals("All packages · 01/01/2026 - 31/03/2026", dashboard.subtitle());
+
+        MaintenanceMapFilter filter = new MaintenanceMapFilter(OverviewSamples.PACKAGE_ID, List.of(OverviewSamples.TRACK_ID), null, null, 9L,
+                Set.of(CatenaryAssetType.DISCONNECTOR, CatenaryAssetType.PROFILE), Set.of(AssetCheckState.PENDING),
+                Set.of(DefectSeverity.CRITICAL, DefectSeverity.HIGH), DefectSituation.OPEN, new BigDecimal("17500"), null);
+        ReportDocument map = MapReportLayout.of(OverviewSamples.map(), filter, AT_UTC);
+        assertEquals("maintenance-map-2026-01-01-2026-03-31-EP6-TRACK-1", map.fileBaseName());
+        assertEquals("EP6 · TRACK 1 · 01/01/2026 - 31/03/2026 · NET · Netanya · Profiles, Disconnectors · Pending · severity High, Critical"
+                + " · with open defects · KP from 17+500", map.subtitle());
+    }
+
+    @Test
+    void theDefectsOfAMapGoTheOpenOnesFirstAndTheWorstOfThemOnTop() {
+        List<List<ReportValue>> rows = TrackFigures.defectTable(OverviewSamples.map().tracks(), AT_UTC).rows();
+
+        assertEquals(List.of("DEF-000001", "DEF-000003", "DEF-000002"), rows.stream().map(row -> ((ReportValue.Text) row.getFirst()).value()).toList());
     }
 
     @Test

@@ -8,14 +8,9 @@ import com.alejandro.mtomaintenance.application.dto.export.ReportValue;
 import com.alejandro.mtomaintenance.application.service.ReportExporter;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
-import org.apache.poi.ss.usermodel.DataFormat;
-import org.apache.poi.ss.usermodel.FillPatternType;
-import org.apache.poi.ss.usermodel.Font;
-import org.apache.poi.ss.usermodel.HorizontalAlignment;
-import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.PrintSetup;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
-import org.apache.poi.ss.usermodel.VerticalAlignment;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.util.CellRangeAddress;
 import org.apache.poi.ss.util.WorkbookUtil;
@@ -26,9 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.RoundingMode;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -70,6 +63,10 @@ class XlsxReportExporter implements ReportExporter {
 
     private static final int DEFAULT_CHARS_OUTSIDE_TABLE = 10;
 
+    /** Para Excel, un cero son todas las paginas de alto que hagan falta. */
+    private static final short ANY_HEIGHT = 0;
+    private static final short ONE_PAGE = 1;
+
     @Override
     public ReportFormat format() {
         return ReportFormat.XLSX;
@@ -83,8 +80,14 @@ class XlsxReportExporter implements ReportExporter {
             Sheet sheet = workbook.createSheet(WorkbookUtil.createSafeSheetName(document.sheetName()));
             XlsxStyles styles = new XlsxStyles(workbook);
             write(sheet, styles, document);
+            // Las figuras se miran juntas: en una pagina, aunque sea a menor escala. Una tabla ocupa las que necesite.
+            fitToOnePageWide(sheet, document.layout(), document.hasFigures() ? ONE_PAGE : ANY_HEIGHT);
             for (ReportDocument.Appendix appendix : document.appendices()) {
                 writeAppendix(workbook.createSheet(sheetName(workbook, appendix.title())), styles, document, appendix);
+            }
+            if (document.hasFigures()) {
+                // Detras de los anexos: sus hojas de datos son las ultimas, que es donde menos estorban.
+                new XlsxFigureWriter(workbook, workbook.getSheetAt(0), styles).write(document.figures(), sheet.getLastRowNum() + 2);
             }
 
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -132,7 +135,20 @@ class XlsxReportExporter implements ReportExporter {
             sheet.setColumnWidth(column, columns.chars()[column] * WIDTH_UNIT);
         }
         int rowIndex = writeText(sheet, 0, document.title() + " — " + appendix.title(), styles.title);
-        writeTable(sheet, styles, columns, appendix.table(), rowIndex + 1);
+        int headerRow = rowIndex + 1;
+        writeTable(sheet, styles, columns, appendix.table(), headerRow);
+        fitToOnePageWide(sheet, document.layout(), ANY_HEIGHT);
+        sheet.setRepeatingRows(new CellRangeAddress(headerRow, headerRow, -1, -1));
+    }
+
+    /** Al imprimir la hoja, todas sus columnas en una pagina, y de alto las paginas que se digan. */
+    private static void fitToOnePageWide(Sheet sheet, ReportDocument.Layout layout, short pagesTall) {
+        PrintSetup print = sheet.getPrintSetup();
+        print.setPaperSize(PrintSetup.A4_PAPERSIZE);
+        print.setLandscape(layout == ReportDocument.Layout.LANDSCAPE);
+        print.setFitWidth((short) 1);
+        print.setFitHeight(pagesTall);
+        sheet.setFitToPage(true);
     }
 
     /** El titulo del anexo como nombre de hoja, saneado y sin repetir uno que ya exista (Excel no admite dos iguales). */
@@ -316,6 +332,10 @@ class XlsxReportExporter implements ReportExporter {
     private record Columns(int[] chars, boolean[] wraps) {
 
         static Columns of(ReportDocument document) {
+            if (document.hasFigures()) {
+                // Las figuras se reparten sobre una cuadricula de columnas iguales.
+                return new Columns(XlsxFigureWriter.grid(), new boolean[XlsxFigureWriter.grid().length]);
+            }
             if (!document.hasTable()) {
                 return new Columns(new int[] {LABEL_CHARS, VALUE_CHARS}, new boolean[] {false, false});
             }
@@ -362,94 +382,5 @@ class XlsxReportExporter implements ReportExporter {
             case ReportValue.Date ignored -> 10;
             case ReportValue.Timestamp ignored -> 16;
         };
-    }
-
-    /**
-     * Los estilos del libro, creados una sola vez.
-     *
-     * <p>Un .xlsx admite 64.000 estilos y POI falla al pasarse. Un estilo por celda los agota con
-     * unas 3.400 filas de diecinueve columnas, asi que el estilo se crea por formato y se reparte
-     * entre todas las celdas que lo usan. Vive dentro de la exportacion, nunca como campo del
-     * componente: un {@code CellStyle} pertenece a su {@code Workbook}.</p>
-     */
-    private static final class XlsxStyles {
-
-        private final Workbook workbook;
-        private final DataFormat dataFormat;
-        private final Map<Integer, CellStyle> decimals = new HashMap<>();
-
-        private final CellStyle title;
-        private final CellStyle subtitle;
-        private final CellStyle label;
-        private final CellStyle tableHeader;
-        private final CellStyle text;
-        private final CellStyle wrappedText;
-        private final CellStyle integer;
-        private final CellStyle ratio;
-        private final CellStyle date;
-        private final CellStyle timestamp;
-        private final CellStyle note;
-
-        XlsxStyles(Workbook workbook) {
-            this.workbook = workbook;
-            this.dataFormat = workbook.createDataFormat();
-
-            this.title = styled(bold(13));
-            this.subtitle = styled(italic());
-            this.label = styled(bold(10));
-            this.text = styled(null);
-            this.note = styled(italic());
-
-            this.tableHeader = styled(bold(10));
-            this.tableHeader.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
-            this.tableHeader.setFillPattern(FillPatternType.SOLID_FOREGROUND);
-            this.tableHeader.setAlignment(HorizontalAlignment.CENTER);
-            this.tableHeader.setVerticalAlignment(VerticalAlignment.CENTER);
-            this.tableHeader.setWrapText(true);
-
-            this.wrappedText = styled(null);
-            this.wrappedText.setWrapText(true);
-            this.wrappedText.setVerticalAlignment(VerticalAlignment.TOP);
-
-            this.integer = numeric("#,##0");
-            this.ratio = numeric("0.0%");
-            this.date = numeric("dd/mm/yyyy");
-            // En un formato de Excel 'mm' son minutos solo cuando sigue a una hora; en cualquier
-            // otro sitio son meses. Por eso el patron va en minusculas y con hh delante.
-            this.timestamp = numeric("dd/mm/yyyy hh:mm");
-        }
-
-        CellStyle decimal(int scale) {
-            return decimals.computeIfAbsent(scale,
-                    key -> numeric(key <= 0 ? "#,##0" : "#,##0." + "0".repeat(key)));
-        }
-
-        private CellStyle numeric(String pattern) {
-            CellStyle style = styled(null);
-            style.setDataFormat(dataFormat.getFormat(pattern));
-            style.setAlignment(HorizontalAlignment.RIGHT);
-            return style;
-        }
-
-        private CellStyle styled(Font font) {
-            CellStyle style = workbook.createCellStyle();
-            if (font != null) {
-                style.setFont(font);
-            }
-            return style;
-        }
-
-        private Font bold(int points) {
-            Font font = workbook.createFont();
-            font.setBold(true);
-            font.setFontHeightInPoints((short) points);
-            return font;
-        }
-
-        private Font italic() {
-            Font font = workbook.createFont();
-            font.setItalic(true);
-            return font;
-        }
     }
 }

@@ -62,7 +62,9 @@ class ProfileMasterDataHandler extends AbstractAssetMasterDataHandler {
                 List.of(),
                 true,
                 null,
-                null
+                null,
+                payload.integerValue("orderInTrack"),
+                payload.has("cantilevers") ? payload.nestedList("cantilevers").size() : null
         );
     }
 

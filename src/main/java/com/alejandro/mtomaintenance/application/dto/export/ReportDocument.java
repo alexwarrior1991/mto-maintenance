@@ -28,6 +28,9 @@ import java.util.List;
  * titulo: en el .xlsx en su propia hoja, con su autofiltro, y en el PDF a continuacion. Casi todos
  * los informes no tienen ninguno.</p>
  *
+ * <p>{@code figures} son las graficas del panel y del mapa, por filas; van detras de la cabecera. Un informe con
+ * figuras se imprime ademas con la cabecera de la marca. Los tres informes de tablas no llevan ninguna.</p>
+ *
  * <p>Ejemplo, el parte del turno SH-000001 tal como lo construye {@code ShiftReportLayout.of}:</p>
  * <pre>{@code
  * new ReportDocument("shift-report-2026-01-27-SH-000001", "Shift report", "Daily shift report SH-000001", subtitle(shift),
@@ -44,13 +47,21 @@ public record ReportDocument(
         List<Field> header,
         Table table,
         List<Field> totals,
-        List<Appendix> appendices
+        List<Appendix> appendices,
+        List<FigureRow> figures
 ) {
 
     public ReportDocument {
         header = List.copyOf(header);
         totals = List.copyOf(totals);
         appendices = appendices == null ? List.of() : List.copyOf(appendices);
+        figures = figures == null ? List.of() : List.copyOf(figures);
+    }
+
+    /** Un informe de tablas, sin nada dibujado. */
+    public ReportDocument(String fileBaseName, String sheetName, String title, String subtitle, Layout layout, LocalDateTime generatedAt,
+                          List<Field> header, Table table, List<Field> totals, List<Appendix> appendices) {
+        this(fileBaseName, sheetName, title, subtitle, layout, generatedAt, header, table, totals, appendices, List.of());
     }
 
     /** Un informe sin anexos, que son casi todos. */
@@ -59,13 +70,35 @@ public record ReportDocument(
         this(fileBaseName, sheetName, title, subtitle, layout, generatedAt, header, table, totals, List.of());
     }
 
+    /** Las figuras que van una al lado de otra. */
+    public record FigureRow(List<FigureSlot> slots) {
+
+        public FigureRow {
+            slots = List.copyOf(slots);
+        }
+
+        public static FigureRow of(ReportFigure figure) {
+            return new FigureRow(List.of(new FigureSlot(figure, 1)));
+        }
+    }
+
+    /** @param weight el ancho de la figura respecto a las de su fila */
+    public record FigureSlot(ReportFigure figure, int weight) {
+    }
+
     /**
      * Una tabla aparte con su titulo, que tambien es el nombre de su hoja en el .xlsx.
      *
      * <p>La tabla es obligatoria y puede no tener filas: un turno sin inspecciones las enseña igual,
      * con la nota de que no hay, en vez de dejar al lector preguntandose si la seccion se perdio.</p>
+     *
+     * @param printed falso si solo va al .xlsx: los datos de una grafica que en papel ya lleva sus cifras escritas
      */
-    public record Appendix(String title, Table table) {
+    public record Appendix(String title, Table table, boolean printed) {
+
+        public Appendix(String title, Table table) {
+            this(title, table, true);
+        }
 
         public Appendix {
             if (title == null || title.isBlank()) {
@@ -124,6 +157,10 @@ public record ReportDocument(
         public boolean printed() {
             return printWeight > 0;
         }
+    }
+
+    public boolean hasFigures() {
+        return !figures.isEmpty();
     }
 
     public boolean hasTable() {

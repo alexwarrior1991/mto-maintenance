@@ -2,6 +2,7 @@ package com.alejandro.mtomaintenance.infrastructure.export;
 
 import com.alejandro.mtomaintenance.application.dto.export.ExportedReport;
 import com.alejandro.mtomaintenance.application.dto.export.ReportDocument;
+import com.alejandro.mtomaintenance.application.dto.export.ReportFigure;
 import com.alejandro.mtomaintenance.application.dto.export.ReportFormat;
 import com.alejandro.mtomaintenance.application.dto.export.ReportMediaTypes;
 import com.alejandro.mtomaintenance.application.dto.export.ReportValue;
@@ -51,7 +52,6 @@ class PdfReportExporter implements ReportExporter {
     private static final float SPACING = 10f;
     private static final float CELL_PADDING = 3f;
     private static final int HEADER_FIELD_COLUMNS = 4;
-    private static final Color TABLE_HEADER_BACKGROUND = new Color(228, 228, 228);
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     /** Raya de ausencia. Escapada por lo mismo que el separador del subtitulo. */
     private static final String EMPTY_MARK = "\u2014";
@@ -76,8 +76,10 @@ class PdfReportExporter implements ReportExporter {
             // hueco del total de paginas. Registrarlo despues lo dejaria a null y reventaria al
             // cerrar la primera pagina.
             writer.setPageEvent(new PdfReportFooter(TIMESTAMP.format(document.generatedAt())));
+            // Una figura que no cabe salta de pagina, y lo que va detras la sigue en vez de adelantarla.
+            writer.setStrictImageSequence(true);
             pdf.open();
-            write(pdf, document);
+            write(pdf, writer, document);
             // close() vuelca el trailer y dispara onCloseDocument; leer los bytes antes daria un PDF
             // truncado que ningun lector abre.
             pdf.close();
@@ -88,21 +90,31 @@ class PdfReportExporter implements ReportExporter {
         return new ExportedReport(document.fileBaseName() + ".pdf", ReportMediaTypes.PDF, bytes.toByteArray());
     }
 
-    private static void write(Document pdf, ReportDocument document) throws DocumentException {
+    /** Como se ve una tabla: la de siempre, o la que acompaña a unas figuras, con el verde de la marca. */
+    private record TableLook(Color header, Color border) {
+
+        private static final TableLook PLAIN = new TableLook(new Color(228, 228, 228), Color.BLACK);
+        private static final TableLook BRANDED = new TableLook(PdfCanvas.BRAND_SOFT, new Color(0xC9, 0xD8, 0xCF));
+    }
+
+    private static void write(Document pdf, PdfWriter writer, ReportDocument document) throws DocumentException {
+        TableLook look = document.hasFigures() ? TableLook.BRANDED : TableLook.PLAIN;
         // Siempre hay titulo: cerrar un documento al que no se ha añadido nada falla, y un informe
         // vacio es justo el caso en que el resto de secciones pueden no aportar ni una linea.
-        pdf.add(paragraph(document.title(), ReportFonts.TITLE, SPACING / 2));
-
-        if (document.subtitle() != null && !document.subtitle().isBlank()) {
-            pdf.add(paragraph(document.subtitle(), ReportFonts.SUBTITLE, SPACING));
+        if (document.hasFigures()) {
+            new PdfFigureWriter(pdf, writer).writeBanner(document.title(), document.subtitle(), TIMESTAMP.format(document.generatedAt()));
+        } else {
+            writeTitle(pdf, document);
         }
 
         if (!document.header().isEmpty()) {
             pdf.add(fields(document.header()));
         }
 
+        writeFigures(pdf, writer, document.figures());
+
         if (document.hasTable()) {
-            pdf.add(table(document.table()));
+            pdf.add(table(document.table(), look));
         }
 
         if (!document.totals().isEmpty()) {
@@ -112,8 +124,30 @@ class PdfReportExporter implements ReportExporter {
         // Los anexos van seguidos y no en paginas aparte: las inspecciones de un turno son unas
         // pocas lineas, y una pagina casi en blanco por cada una seria papel tirado en el terreno.
         for (ReportDocument.Appendix appendix : document.appendices()) {
-            pdf.add(paragraph(appendix.title(), ReportFonts.SECTION, SPACING / 2));
-            pdf.add(table(appendix.table()));
+            if (appendix.printed()) {
+                pdf.add(paragraph(appendix.title(), ReportFonts.SECTION, SPACING / 2));
+                pdf.add(table(appendix.table(), look));
+            }
+        }
+    }
+
+    private static void writeTitle(Document pdf, ReportDocument document) throws DocumentException {
+        pdf.add(paragraph(document.title(), ReportFonts.TITLE, SPACING / 2));
+
+        if (document.subtitle() != null && !document.subtitle().isBlank()) {
+            pdf.add(paragraph(document.subtitle(), ReportFonts.SUBTITLE, SPACING));
+        }
+    }
+
+    private static void writeFigures(Document pdf, PdfWriter writer, List<ReportDocument.FigureRow> rows) throws DocumentException {
+        PdfFigureWriter figures = new PdfFigureWriter(pdf, writer);
+        boolean legendWritten = false;
+        for (ReportDocument.FigureRow row : rows) {
+            if (!legendWritten && row.slots().stream().anyMatch(slot -> slot.figure() instanceof ReportFigure.TrackDiagram)) {
+                figures.writeTrackLegend();
+                legendWritten = true;
+            }
+            figures.write(row);
         }
     }
 
@@ -143,7 +177,7 @@ class PdfReportExporter implements ReportExporter {
         return table;
     }
 
-    private static PdfPTable table(ReportDocument.Table source) throws DocumentException {
+    private static PdfPTable table(ReportDocument.Table source, TableLook look) throws DocumentException {
         List<ReportDocument.Column> printed = source.columns().stream().filter(ReportDocument.Column::printed).toList();
 
         PdfPTable table = new PdfPTable(printed.size());
@@ -156,7 +190,8 @@ class PdfReportExporter implements ReportExporter {
 
         for (ReportDocument.Column column : printed) {
             PdfPCell cell = new PdfPCell(new Phrase(column.header(), ReportFonts.TABLE_HEADER));
-            cell.setBackgroundColor(TABLE_HEADER_BACKGROUND);
+            cell.setBackgroundColor(look.header());
+            cell.setBorderColor(look.border());
             cell.setPadding(CELL_PADDING);
             cell.setHorizontalAlignment(Element.ALIGN_CENTER);
             table.addCell(cell);
@@ -184,6 +219,7 @@ class PdfReportExporter implements ReportExporter {
                 cell.setPadding(CELL_PADDING);
                 cell.setHorizontalAlignment(alignment(value));
                 cell.setVerticalAlignment(Element.ALIGN_TOP);
+                cell.setBorderColor(look.border());
                 table.addCell(cell);
             }
         }

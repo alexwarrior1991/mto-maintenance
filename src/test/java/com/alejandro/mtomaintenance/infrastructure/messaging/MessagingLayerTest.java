@@ -982,7 +982,7 @@ class MessagingLayerTest {
             assertEquals("mto-configuration", processor.commands.getFirst().sourceService(), example.toString());
             entities.add(message.data().entityName());
         }
-        assertEquals(List.of("disconnector", "profile", "section-insulator", "track"), entities.stream().sorted().toList(),
+        assertEquals(List.of("disconnector", "execution-package", "profile", "section-insulator", "station", "track"), entities.stream().sorted().toList(),
                 "One example per entity with a handler here");
     }
 

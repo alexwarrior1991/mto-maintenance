@@ -57,6 +57,11 @@
   `PATCH /inspection-templates/{id}` renames a version, goes back to it or deactivates it. A version
   never changes its items, at most one is active per asset type (a partial unique index), and it is a
   supervisor's job (`maintenance-supervise` on top of `maintenance-write`).
+- Dashboard and map (`V31`): `GET /reports/dashboard` and `GET /reports/map`, the progress of the
+  maintenance and the defects of a period by package, track and asset type, on the screen and as a PDF
+  and a workbook with charts. The names of the packages, tracks and stations and the physical order of
+  the profiles are read from their events; what was there before gets them with a republication of
+  `mto-configuration`.
 
 ## Next
 

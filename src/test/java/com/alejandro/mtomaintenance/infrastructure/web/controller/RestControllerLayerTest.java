@@ -98,6 +98,7 @@ class RestControllerLayerTest {
         assertController(InspectionTemplateController.class, "/api/v1/maintenance/inspection-templates", "Inspection Templates");
         assertController(CatenaryDefectController.class, "/api/v1/maintenance/defects", "Defects");
         assertController(MaintenanceReportController.class, "/api/v1/maintenance/reports", "Reports");
+        assertController(MaintenanceOverviewController.class, "/api/v1/maintenance/reports", "Reports");
     }
 
     @Test

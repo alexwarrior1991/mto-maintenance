@@ -6,15 +6,16 @@ import com.alejandro.mtomaintenance.application.dto.messaging.MasterDataEventCon
 import com.alejandro.mtomaintenance.application.exception.ValidationException;
 import com.alejandro.mtomaintenance.application.service.MasterDataEntityHandler;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CatenaryAssetRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.InfrastructureNameRepository.Kind;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Via: solo interesa su borrado, que deja sin sentido todo lo que hay sobre ella (perfiles y tramos
- * incluidos). Las altas y cambios no tocan nada: el activo no guarda snapshot de la via, y atender
- * el UPDATED obligaria a una segunda marca de agua de otro agregado sobre la misma fila.
+ * Via: su borrado deja sin sentido todo lo que hay sobre ella (perfiles y tramos incluidos). De las
+ * altas y los cambios solo se guarda su nombre (V31), en su propia tabla: los activos no se tocan, porque
+ * eso obligaria a una segunda marca de agua de otro agregado sobre la misma fila.
  */
 @Service
 @RequiredArgsConstructor
@@ -23,10 +24,21 @@ class TrackMasterDataHandler implements MasterDataEntityHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(TrackMasterDataHandler.class);
 
     private final CatenaryAssetRepository repository;
+    private final InfrastructureNameSynchronizer names;
 
     @Override
     public String entityName() {
         return MasterDataEntityNames.TRACK;
+    }
+
+    @Override
+    public void onCreated(MasterDataChangedMessage message, MasterDataEventContext context) {
+        names.synchronize(Kind.TRACK, message, context);
+    }
+
+    @Override
+    public void onUpdated(MasterDataChangedMessage message, MasterDataEventContext context) {
+        names.synchronize(Kind.TRACK, message, context);
     }
 
     @Override

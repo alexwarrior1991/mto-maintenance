@@ -525,7 +525,7 @@ class PersistenceLayerTest extends PostgreSQLTestContainer {
 
     private int upsert(String sourceId, String name, Long sequence) {
         int applied = assetRepository.upsertFromMasterData("mto-configuration", sourceId, "PRF-" + sourceId, name, "PROFILE",
-                6L, 2L, false, null, null, new BigDecimal("12847.990"), new BigDecimal("12847.990"), null, "A/S", null, null, null, true, sequence);
+                6L, 2L, false, null, null, new BigDecimal("12847.990"), new BigDecimal("12847.990"), null, "A/S", null, null, null, null, null, true, sequence);
         entityManager.clear();
         return applied;
     }
