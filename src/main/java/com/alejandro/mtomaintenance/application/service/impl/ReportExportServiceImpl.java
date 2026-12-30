@@ -3,6 +3,9 @@ package com.alejandro.mtomaintenance.application.service.impl;
 import com.alejandro.mtomaintenance.application.dto.export.ExportedReport;
 import com.alejandro.mtomaintenance.application.dto.export.ReportDocument;
 import com.alejandro.mtomaintenance.application.dto.export.ReportFormat;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse;
 import com.alejandro.mtomaintenance.application.dto.report.MonthlyReportResponse;
 import com.alejandro.mtomaintenance.application.dto.report.ProgressReportResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportResponse;
@@ -61,6 +64,16 @@ class ReportExportServiceImpl implements ReportExportService {
     @Override
     public ExportedReport exportMonthlyReport(MonthlyReportResponse report, ReportFormat format) {
         return write(MonthlyReportLayout.of(report, now()), format);
+    }
+
+    @Override
+    public ExportedReport exportDashboard(MaintenanceDashboardResponse dashboard, MaintenanceMapResponse map, ReportFormat format) {
+        return write(DashboardReportLayout.of(dashboard, map, now()), format);
+    }
+
+    @Override
+    public ExportedReport exportMap(MaintenanceMapResponse map, MaintenanceMapFilter filter, ReportFormat format) {
+        return write(MapReportLayout.of(map, filter, now()), format);
     }
 
     /** Ahora, en la zona de los informes: la misma con la que {@code MaintenanceReportServiceImpl} corta los meses. */

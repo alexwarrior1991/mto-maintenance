@@ -108,7 +108,8 @@ is a new `V<n>__*.sql`. `V1` creates the schema, `V2` the inbox, `V3` seeds the 
 types `RG-01…RP-12`, teams A/B, inspection templates), `V4` the Envers tables; `V18` the minutes of
 the task sheet; `V19` and `V20` the snapshots of `mto-resources` and the crew and vehicles of a
 shift, `V21` the background operations, `V28` the inspection templates written through the API, `V29` the
-indexes of the history, the shift report and the reports by date.
+indexes of the history, the shift report and the reports by date, `V31` the names of the packages, tracks
+and stations and the physical order of the profiles.
 Details in [`docs/03-database.md`](docs/03-database.md).
 
 ## Master data from `mto-configuration`
@@ -116,7 +117,9 @@ Details in [`docs/03-database.md`](docs/03-database.md).
 Profiles, disconnectors and section insulators appear as assets here without anyone creating them:
 the service consumes the master-data events of `mto-configuration` through an idempotent inbox
 (`mto.maintenance.master-data.queue`). A deleted track disables every asset on it. Only track
-sections (`TRACK_SECTION`) are created through the API. See
+sections (`TRACK_SECTION`) are created through the API. The names of the packages, tracks and stations
+come from their events too (`V31`): on a database that already had assets, republish everything once in
+`mto-configuration` so that they, and the physical order of the profiles, arrive. See
 [`docs/06-messaging.md`](docs/06-messaging.md).
 
 ## Teams, crews and vehicles from `mto-resources`

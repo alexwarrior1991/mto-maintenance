@@ -7,13 +7,35 @@ import com.alejandro.mtomaintenance.application.dto.messaging.MasterDataChangedM
 import com.alejandro.mtomaintenance.application.dto.messaging.MasterDataEntityNames;
 import com.alejandro.mtomaintenance.application.dto.messaging.MasterDataEventContext;
 import com.alejandro.mtomaintenance.application.dto.messaging.MasterDataOperation;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse.DefectFigures;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse.DefectsByMonth;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse.ProgressFigures;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceDashboardResponse.ProgressGroup;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter.DefectSituation;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapDefect;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapEquipment;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapFigures;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapPole;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapStation;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse.MapTrack;
 import com.alejandro.mtomaintenance.application.service.InboxMessageService;
 import com.alejandro.mtomaintenance.application.service.MasterDataEventHandler;
 import com.alejandro.mtomaintenance.configuration.JpaAuditingConfiguration;
+import com.alejandro.mtomaintenance.configuration.reports.ReportProperties;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryAsset;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryAssetType;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryDefect;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.DefectSeverity;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.DefectStatus;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.DisconnectorDriveType;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.InboxMessageStatus;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceOrder;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceOrderStatus;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceOrderType;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenancePriority;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.SectionInsulatorInstallation;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.TrackKind;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryAssetSwitch;
@@ -31,7 +53,10 @@ import com.alejandro.mtomaintenance.infrastructure.persistence.entity.Unavailabl
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.MaintenanceInstrument;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.CrewPersonRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.FleetVehicleRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.InfrastructureNameRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.InfrastructureNameRepository.Kind;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceInstrumentRepository;
+import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceOverviewRepository;
 import com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceTeamRepository;
 import com.alejandro.mtomaintenance.application.dto.messaging.IncomingEventMessage;
 import com.alejandro.mtomaintenance.configuration.messaging.MessagePayloadSignatureVerifier;
@@ -69,9 +94,13 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,7 +116,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ImportAutoConfiguration(FlywayAutoConfiguration.class)
 // Las agujas se escriben con JPA, no con SQL nativo como el activo, asi que necesitan el
 // listener de auditoria que rellena created_at/created_by. Mismo @Import que EnversAuditDataJpaTest.
-@Import({JpaAuditingConfiguration.class, com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceReportRepository.class})
+@Import({JpaAuditingConfiguration.class, com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceReportRepository.class,
+        MaintenanceOverviewRepository.class, InfrastructureNameRepository.class})
 class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
 
     private static final String SOURCE_SERVICE = "mto-configuration";
@@ -132,6 +162,12 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
 
     @Autowired
     private com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceReportRepository reportRepository;
+
+    @Autowired
+    private InfrastructureNameRepository nameRepository;
+
+    @Autowired
+    private MaintenanceOverviewRepository overviewRepository;
 
     @Autowired
     private com.alejandro.mtomaintenance.infrastructure.persistence.repository.MaintenanceOrderRepository orderRepository;
@@ -355,6 +391,240 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
                 "From a date on: the profile inspected the day after, and the one inspected that day (an inspection only has a date)");
     }
 
+    /**
+     * Una obra pequeña para el panel y el mapa: una via con la kilometracion reiniciada, un seccionador en un poste, un
+     * aislador que la une con otra y defectos de antes, de dentro y de fuera del periodo, que son los ultimos sesenta dias.
+     */
+    private record OverviewWork(long packageId, long trackId, long stationId, String suffix, LocalDate from, LocalDate today) {
+
+        MaintenanceMapFilter filter(Long station, Set<CatenaryAssetType> types, Set<DefectSeverity> severities, DefectSituation defects) {
+            return new MaintenanceMapFilter(packageId, null, from, today, station, types, null, severities, defects, null, null);
+        }
+
+        List<String> named(String... names) {
+            return Arrays.stream(names).map(name -> name.replace("*", suffix)).toList();
+        }
+    }
+
+    private OverviewWork overviewWork() {
+        long packageId = System.nanoTime();
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        OverviewWork work = new OverviewWork(packageId, packageId + 1, packageId + 3, UUID.randomUUID().toString().substring(0, 8),
+                today.minusDays(60), today);
+        long otherTrackId = packageId + 2;
+        nameRepository.upsert(Kind.EXECUTION_PACKAGE, packageId, "EP6", null, null, 5L);
+        nameRepository.upsert(Kind.TRACK, work.trackId(), "TRACK 1", null, packageId, 5L);
+        nameRepository.upsert(Kind.TRACK, otherTrackId, "TRACK 2", null, packageId, 5L);
+        nameRepository.upsert(Kind.STATION, work.stationId(), "NET", "Netanya", packageId, 5L);
+
+        // En el orden de la via, no en el de su kp: tras el 17+960 empieza otra kilometracion.
+        CatenaryAsset first = overviewPole("1", work, work.trackId(), 1, "17900");
+        CatenaryAsset second = overviewPole("2", work, work.trackId(), 2, "17960");
+        CatenaryAsset third = overviewPole("3", work, work.trackId(), 3, "-60");
+        CatenaryAsset fourth = overviewPole("4", work, work.trackId(), 4, "0");
+        overviewPole("5", work, otherTrackId, 1, "500");
+        CatenaryAsset disconnector = overviewAsset(CatenaryAssetType.DISCONNECTOR, "DS", work, work.trackId(), "17960");
+        disconnector.setProfileSourceId(second.getSourceEntityId());
+        disconnector.setStationId(work.stationId());
+        CatenaryAsset insulator = overviewAsset(CatenaryAssetType.SECTION_INSULATOR, "SI", work, otherTrackId, "510");
+        insulator.setConnectedTrackId(work.trackId());
+        insulator.setStationId(work.stationId());
+        switchRepository.save(CatenaryAssetSwitch.builder().asset(insulator).code("W1").kp(new BigDecimal("-30")).trackId(work.trackId()).build());
+        CatenaryAsset section = assetRepository.save(CatenaryAsset.builder().code("OVSEC-" + work.suffix()).name("Section")
+                .type(CatenaryAssetType.TRACK_SECTION).executionPackageId(packageId).trackId(work.trackId())
+                .startKp(new BigDecimal("17900")).endKp(new BigDecimal("17960")).trackKind(TrackKind.MAIN).build());
+
+        MaintenanceOrder planned = overviewOrder("OV1-" + work.suffix(), section, MaintenanceOrderStatus.PLANNED);
+        MaintenanceOrder draft = overviewOrder("OV2-" + work.suffix(), section, MaintenanceOrderStatus.DRAFT);
+        progressTask(planned, 1, first, today.minusDays(20).atTime(3, 0).toInstant(ZoneOffset.UTC));
+        progressTask(planned, 2, second, null);
+        progressTask(planned, 3, disconnector, null);
+        progressTask(draft, 1, third, null);
+        progressInspection("OV-" + work.suffix(), insulator, work.from());
+        progressInspection("OW-" + work.suffix(), fourth, work.from().minusDays(1));
+
+        overviewDefect("C", work, second, DefectSeverity.CRITICAL, today.minusDays(40), null).setStatus(DefectStatus.IN_PROGRESS);
+        overviewDefect("D", work, disconnector, DefectSeverity.HIGH, work.from().minusDays(30), today.minusDays(10));
+        overviewDefect("I", work, insulator, DefectSeverity.LOW, today.minusDays(3), null);
+        overviewDefect("S", work, section, DefectSeverity.MEDIUM, today.minusDays(100), null);
+        overviewDefect("OLD", work, first, DefectSeverity.CRITICAL, work.from().minusDays(30), work.from().minusDays(5));
+        overviewDefect("X", work, first, DefectSeverity.CRITICAL, today.minusDays(5), null).setStatus(DefectStatus.DISCARDED);
+        entityManager.flush();
+        entityManager.clear();
+        return work;
+    }
+
+    private MaintenanceOverviewServiceImpl overviewService() {
+        return new MaintenanceOverviewServiceImpl(new MaintenanceOverviewReader(overviewRepository, nameRepository, new ReportProperties("UTC")),
+                overviewRepository);
+    }
+
+    /**
+     * Revisados, el primer poste (su tarea) y el aislador (inspeccionado el primer dia del periodo); en curso, lo de la
+     * orden planificada; pendiente, lo del borrador, lo inspeccionado la vispera y lo que nadie ha tocado.
+     */
+    @Test
+    void theDashboardCountsWhatWasCheckedWhatIsUnderwayAndWhatIsPending() {
+        OverviewWork work = overviewWork();
+
+        MaintenanceDashboardResponse dashboard = overviewService().dashboard(work.packageId(), null, work.from(), work.today());
+
+        assertEquals("EP6", dashboard.executionPackageName());
+        assertEquals("7 = 2 + 2 + 3, 0.2857, km 0.060/0.120", line(dashboard.progress()), "The jump of the kilometrage is not a span");
+        assertEquals(List.of("EP6 null 7 = 2 + 2 + 3, 0.2857, km 0.060/0.120, open 3"), dashboard.byPackage().stream().map(MasterDataAssetSyncDataJpaTest::line).toList());
+        assertEquals(List.of("EP6 TRACK 1 5 = 1 + 2 + 2, 0.2000, km 0.060/0.120, open 2", "EP6 TRACK 2 2 = 1 + 0 + 1, 0.5000, km 0.000/0.000, open 1"),
+                dashboard.byTrack().stream().map(MasterDataAssetSyncDataJpaTest::line).toList());
+        assertEquals(List.of("PROFILE 5 = 1 + 1 + 3, 0.2000, km 0.060/0.120", "DISCONNECTOR 1 = 0 + 1 + 0, 0.0000, km 0.000/0.000",
+                        "SECTION_INSULATOR 1 = 1 + 0 + 0, 1.0000, km 0.000/0.000"),
+                dashboard.byType().stream().map(row -> row.assetType() + " " + line(row.progress())).toList());
+    }
+
+    @Test
+    void theDashboardOfATrackCountsWhatJoinsItWithAnotherAndAPastPeriodHasNothingUnderway() {
+        OverviewWork work = overviewWork();
+        MaintenanceOverviewServiceImpl service = overviewService();
+
+        assertEquals("6 = 2 + 2 + 2, 0.3333, km 0.060/0.120", line(service.dashboard(null, work.trackId(), work.from(), work.today()).progress()));
+
+        MaintenanceDashboardResponse past = service.dashboard(work.packageId(), null, work.from().minusDays(40), work.from().minusDays(1));
+        assertEquals("7 = 1 + 0 + 6, 0.1429, km 0.000/0.120", line(past.progress()));
+        assertEquals(2, past.defects().open(), "As they were at the end of that period");
+        assertEquals(1, past.defects().resolved());
+        assertThrows(ValidationException.class, () -> service.dashboard(work.packageId(), null, work.today(), work.from()));
+    }
+
+    @Test
+    void theDashboardTellsTheDefectsThatWereOpenAtSomePointOfThePeriod() {
+        OverviewWork work = overviewWork();
+
+        MaintenanceDashboardResponse dashboard = overviewService().dashboard(work.packageId(), null, work.from(), work.today());
+
+        DefectFigures figures = dashboard.defects();
+        assertEquals(List.of(2L, 2L, 1L, 3L, 1L), List.of(figures.openAtStart(), figures.detected(), figures.resolved(), figures.open(), figures.beingRepaired()));
+        assertEquals(new BigDecimal("0.2500"), figures.resolvedRatio());
+        assertEquals(new BigDecimal("80.0"), figures.averageResolutionDays());
+        assertNull(figures.averageCriticalResolutionDays(), "No critical one was resolved in the period");
+        assertEquals("DEF-C-" + work.suffix(), figures.oldestCritical().code());
+        assertEquals(40, figures.oldestCritical().days());
+        assertEquals(List.of("CRITICAL 1/0/1", "HIGH 0/1/0", "MEDIUM 0/0/1", "LOW 1/0/1"), dashboard.bySeverity().stream()
+                .map(row -> row.severity() + " " + row.detected() + "/" + row.resolved() + "/" + row.open()).toList());
+        assertEquals(List.of("UNDER_ONE_WEEK 1", "UNDER_ONE_MONTH 0", "UNDER_THREE_MONTHS 1", "OVER_THREE_MONTHS 1"),
+                dashboard.byAge().stream().map(row -> row.age() + " " + row.open()).toList());
+        assertEquals(List.of("TRACK 1: 2, 0/1/0/1", "TRACK 2: 1, 1/0/0/0"), dashboard.openTracks().stream().map(row -> row.trackName() + ": " + row.open()
+                + ", " + row.low() + "/" + row.medium() + "/" + row.high() + "/" + row.critical()).toList());
+
+        assertEquals(YearMonth.from(work.from()), dashboard.byMonth().getFirst().month());
+        assertEquals(YearMonth.from(work.today()), dashboard.byMonth().getLast().month());
+        assertEquals(2, dashboard.byMonth().stream().mapToLong(DefectsByMonth::detected).sum());
+        assertEquals(1, dashboard.byMonth().stream().mapToLong(DefectsByMonth::resolved).sum());
+        assertEquals(3, dashboard.byMonth().getLast().open());
+    }
+
+    @Test
+    void theMapPlacesEverythingOnThePolesOfItsTrackInTheirPhysicalOrder() {
+        OverviewWork work = overviewWork();
+
+        MaintenanceMapResponse map = overviewService().map(MaintenanceMapFilter.of(work.packageId(), null, work.from(), work.today()));
+
+        assertEquals(List.of("TRACK 1", "TRACK 2"), map.tracks().stream().map(MapTrack::trackName).toList());
+        assertEquals(new MapFigures(7, 2, 2, 3, 3, 1), map.total());
+        assertEquals(map.total(), map.matching(), "Nothing asked for: everything matches");
+        MapTrack track = map.tracks().getFirst();
+        assertEquals(work.named("1-* CHECKED", "2-* IN_PROGRESS", "3-* PENDING", "4-* PENDING"),
+                track.poles().stream().map(pole -> pole.name() + " " + pole.state()).toList(), "Not in the order of its kp");
+        assertEquals(2, track.poles().getFirst().cantilevers());
+        assertEquals(work.from().minusDays(1), track.poles().getLast().lastCheckedOn(), "Checked the day before the period: it says when");
+        assertEquals(work.named("DS-* 1 false", "SI-* 2.500 true"), track.equipment().stream()
+                .map(item -> item.name() + " " + item.position() + " " + item.connects()).toList(), "On its pole, and at its turnout of this track");
+        assertEquals(track.poles().get(1).id(), track.equipment().getFirst().poleId());
+        assertEquals(List.of(new MapStation(work.stationId(), "NET", "Netanya", new BigDecimal("1"), new BigDecimal("2.500"))), track.stations());
+        assertEquals(work.named("DEF-S-* 0.000 true 100", "DEF-C-* 1 true 40", "DEF-D-* 1 false 80", "DEF-I-* 2.500 true 3"),
+                track.defects().stream().map(defect -> defect.code() + " " + defect.position() + " " + defect.open() + " " + defect.days()).toList());
+        assertEquals(1, map.tracks().getLast().equipment().size(), "The insulator is drawn on its two tracks");
+    }
+
+    @Test
+    void theFiltersOfTheMapSayWhatMatchesAndTakeNothingAway() {
+        OverviewWork work = overviewWork();
+        MaintenanceOverviewServiceImpl service = overviewService();
+
+        assertEquals(new MapFigures(1, 0, 1, 0, 1, 0),
+                service.map(work.filter(null, null, Set.of(DefectSeverity.CRITICAL), DefectSituation.OPEN)).matching());
+        assertEquals(new MapFigures(1, 0, 1, 0, 0, 1), service.map(work.filter(null, null, null, DefectSituation.RESOLVED)).matching());
+        assertEquals(new MapFigures(1, 1, 0, 0, 1, 0),
+                service.map(work.filter(null, Set.of(CatenaryAssetType.SECTION_INSULATOR), null, null)).matching());
+
+        MapTrack ofTheStation = service.map(work.filter(work.stationId(), null, null, null)).tracks().getFirst();
+        assertEquals(List.of(false, true, true, false), ofTheStation.poles().stream().map(MapPole::matches).toList(),
+                "The poles between the first and the last thing of the station");
+
+        MaintenanceMapResponse byKp = service.map(new MaintenanceMapFilter(work.packageId(), List.of(work.trackId()), work.from(), work.today(),
+                null, null, null, null, null, new BigDecimal("17000"), new BigDecimal("17930")));
+        assertEquals(1, byKp.tracks().size(), "Only the track asked for");
+        assertEquals(List.of(true, false, false, false), byKp.tracks().getFirst().poles().stream().map(MapPole::matches).toList());
+    }
+
+    @Test
+    void whatIsNotOfAnyTrackIsStillOnTheMapAndInTheDashboard() {
+        OverviewWork work = overviewWork();
+        CatenaryAsset loose = overviewAsset(CatenaryAssetType.DISCONNECTOR, "ZZ", work, work.trackId(), "0");
+        loose.setTrackId(null);
+        loose.setStartKp(null);
+        loose.setEndKp(null);
+        loose.setStationId(work.stationId());
+        overviewDefect("Z", work, loose, DefectSeverity.LOW, work.today(), null);
+        entityManager.flush();
+
+        MaintenanceOverviewServiceImpl service = overviewService();
+        MaintenanceMapResponse map = service.map(MaintenanceMapFilter.of(work.packageId(), null, work.from(), work.today()));
+
+        assertEquals(new MapFigures(8, 2, 2, 4, 4, 1), map.total());
+        assertEquals(service.dashboard(work.packageId(), null, work.from(), work.today()).progress().total(), map.total().assets());
+        MapTrack withoutTrack = map.tracks().getLast();
+        assertNull(withoutTrack.trackId());
+        assertEquals("EP6", withoutTrack.executionPackageName());
+        assertEquals(work.named("ZZ-*"), withoutTrack.equipment().stream().map(MapEquipment::name).toList());
+        assertNull(withoutTrack.equipment().getFirst().position(), "There is no axis to place it on");
+        assertEquals(work.named("DEF-Z-*"), withoutTrack.defects().stream().map(MapDefect::code).toList());
+    }
+
+    private static String line(ProgressFigures figures) {
+        return "%d = %d + %d + %d, %s, km %s/%s".formatted(figures.total(), figures.checked(), figures.inProgress(), figures.pending(),
+                figures.ratio(), figures.coveredKm(), figures.totalKm());
+    }
+
+    private static String line(ProgressGroup group) {
+        return "%s %s %s, open %d".formatted(group.executionPackageName(), group.trackName(), line(group.progress()), group.openDefects());
+    }
+
+    private CatenaryAsset overviewPole(String name, OverviewWork work, long trackId, int order, String kp) {
+        CatenaryAsset pole = overviewAsset(CatenaryAssetType.PROFILE, name, work, trackId, kp);
+        pole.setOrderInTrack(order);
+        pole.setCantileverCount(2);
+        return pole;
+    }
+
+    private CatenaryAsset overviewAsset(CatenaryAssetType type, String name, OverviewWork work, long trackId, String kp) {
+        String unique = name + "-" + work.suffix();
+        return assetRepository.save(CatenaryAsset.builder().code("OV-" + unique).name(unique).type(type).executionPackageId(work.packageId())
+                .trackId(trackId).startKp(new BigDecimal(kp)).endKp(new BigDecimal(kp)).sourceService(SOURCE_SERVICE).sourceEntityId("ov-" + unique).build());
+    }
+
+    private MaintenanceOrder overviewOrder(String code, CatenaryAsset section, MaintenanceOrderStatus status) {
+        return orderRepository.save(MaintenanceOrder.builder().code(code).title("Preventive").type(MaintenanceOrderType.PREVENTIVE)
+                .priority(MaintenancePriority.LOW).status(status).asset(section).trackId(section.getTrackId())
+                .executionPackageId(section.getExecutionPackageId()).build());
+    }
+
+    private CatenaryDefect overviewDefect(String name, OverviewWork work, CatenaryAsset asset, DefectSeverity severity, LocalDate detectedOn, LocalDate resolvedOn) {
+        CatenaryDefect defect = CatenaryDefect.builder().code("DEF-" + name + "-" + work.suffix()).asset(asset).severity(severity)
+                .status(resolvedOn == null ? DefectStatus.OPEN : DefectStatus.RESOLVED).description("Defect " + name)
+                .detectedAt(detectedOn.atTime(2, 0).toInstant(ZoneOffset.UTC))
+                .resolvedAt(resolvedOn == null ? null : resolvedOn.atTime(4, 0).toInstant(ZoneOffset.UTC)).build();
+        defect.locateAt(asset);
+        return defectRepository.save(defect);
+    }
+
     private CatenaryAsset progressAsset(String code, CatenaryAssetType type, long executionPackageId, long trackId, String kp) {
         return assetRepository.save(CatenaryAsset.builder().code(code).name(code).type(type).executionPackageId(executionPackageId)
                 .trackId(trackId).startKp(kp == null ? null : new BigDecimal(kp)).build());
@@ -382,6 +652,33 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
         report.rows().forEach(row -> lines.add(row.executionPackageId() + "|" + row.trackId() + "|" + row.assetType() + " "
                 + row.totalAssets() + "/" + row.checkedAssets() + " " + row.completionRatio() + " km " + row.coveredKm() + "/" + row.totalKm()));
         return lines;
+    }
+
+    /** El nombre de una via, un paquete o una estacion: el mas nuevo, uno por clase aunque el id se repita, y sin borrarse. */
+    @Test
+    void theNamesOfPackagesTracksAndStationsAreKeptByTheirWatermarkAndSurviveADeletion() {
+        MasterDataEventHandler dispatcher = dispatcher();
+        long id = System.nanoTime();
+        Map<String, Object> ofThePackage = Map.of("id", 8);
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.TRACK, String.valueOf(id), MasterDataOperation.CREATED,
+                Map.of("name", "TRACK 1", "executionPackage", ofThePackage)), new MasterDataEventContext(10L));
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.EXECUTION_PACKAGE, String.valueOf(id), MasterDataOperation.CREATED,
+                Map.of("name", "EP6")), new MasterDataEventContext(11L));
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.STATION, String.valueOf(id), MasterDataOperation.CREATED,
+                Map.of("name", "NET", "fullName", "Netanya", "executionPackage", ofThePackage)), new MasterDataEventContext(12L));
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.TRACK, String.valueOf(id), MasterDataOperation.UPDATED,
+                Map.of("name", "stale", "executionPackage", ofThePackage)), new MasterDataEventContext(9L));
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.TRACK, String.valueOf(id), MasterDataOperation.UPDATED,
+                Map.of("name", " ")), new MasterDataEventContext(13L));
+        assertEquals(new InfrastructureNameRepository.InfrastructureName(id, "TRACK 1", null, 8L), nameRepository.findAll(Kind.TRACK).get(id));
+
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.TRACK, String.valueOf(id), MasterDataOperation.UPDATED,
+                Map.of("name", "TRACK 1A")), new MasterDataEventContext(14L));
+        dispatcher.handle(message(UUID.randomUUID(), MasterDataEntityNames.TRACK, String.valueOf(id), MasterDataOperation.DELETED,
+                Map.of()), new MasterDataEventContext(15L));
+        assertEquals("TRACK 1A", nameRepository.findAll(Kind.TRACK).get(id).name(), "What was done on it is still told by its name");
+        assertEquals("EP6", nameRepository.findAll(Kind.EXECUTION_PACKAGE).get(id).name());
+        assertEquals("Netanya", nameRepository.findAll(Kind.STATION).get(id).fullName());
     }
 
     @Test
@@ -1801,7 +2098,9 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
                 new ProfileMasterDataHandler(assetRepository, switchRepository),
                 new DisconnectorMasterDataHandler(assetRepository, switchRepository),
                 new SectionInsulatorMasterDataHandler(assetRepository, switchRepository),
-                new TrackMasterDataHandler(assetRepository)));
+                new TrackMasterDataHandler(assetRepository, new InfrastructureNameSynchronizer(nameRepository)),
+                new StationMasterDataHandler(new InfrastructureNameSynchronizer(nameRepository)),
+                new ExecutionPackageMasterDataHandler(new InfrastructureNameSynchronizer(nameRepository))));
     }
 
     private static MasterDataChangedMessage profileMessage(UUID messageId, String profileId, String name, String kp, MasterDataOperation operation) {
@@ -1935,7 +2234,7 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
 
     /**
      * Los ejemplos de {@code mto-configuration} (su {@code docs/messaging/examples/}, copiados tal cual
-     * en {@code contracts/mto-configuration/}) de las cuatro entidades que aqui tienen manejador pasan
+     * en {@code contracts/mto-configuration/}) de las seis entidades que aqui tienen manejador pasan
      * por el camino real: el convertidor del canal, {@code MasterDataEventConsumer}, el inbox y su
      * manejador, hasta la fila. Si el emisor renombra o quita una clave que este servicio lee, el
      * ejemplo que se vuelve a copiar deja de dar estos valores y el cambio de contrato se ve aqui.
@@ -1956,6 +2255,8 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
         assertEquals(0, new BigDecimal("68205.000").compareTo(profile.getStartKp()), "kp");
         assertEquals(0, new BigDecimal("68205.000").compareTo(profile.getEndKp()));
         assertEquals("NS", profile.getSectioning(), "sectionings[].code");
+        assertEquals(5, profile.getOrderInTrack(), "orderInTrack");
+        assertEquals(1, profile.getCantileverCount(), "cantilevers[]");
         assertTrue(profile.getEnabled());
         assertEquals(100L, profile.getSourceSequenceNumber());
 
@@ -1990,16 +2291,24 @@ class MasterDataAssetSyncDataJpaTest extends PostgreSQLTestContainer {
         assertEquals(List.of(52L, 53L), switches.stream().map(CatenaryAssetSwitch::getTrackId).toList(), "switches[].trackId");
         assertEquals(List.of(true, true), switches.stream().map(CatenaryAssetSwitch::getEnabled).toList(), "switches[].enabled");
 
-        // De una via solo se lee su borrado: su UPDATED se apunta en el inbox y no toca ningun activo.
+        // De un paquete, una via y una estacion solo se lee su nombre: su UPDATED no toca ningun activo.
         deliverMasterData("master-data-track-updated", "mto.master-data.track.updated", 103L);
+        deliverMasterData("master-data-station-updated", "mto.master-data.station.updated", 104L);
+        deliverMasterData("master-data-execution-package-updated", "mto.master-data.execution-package.updated", 105L);
         entityManager.flush();
+        assertEquals(new InfrastructureNameRepository.InfrastructureName(52L, "TRACK 2", null, 5L), nameRepository.findAll(Kind.TRACK).get(52L),
+                "name, executionPackage.id");
+        assertEquals(new InfrastructureNameRepository.InfrastructureName(51L, "NAT", "Netanya", 5L), nameRepository.findAll(Kind.STATION).get(51L),
+                "name, fullName, executionPackage.id");
+        assertEquals("EP5", nameRepository.findAll(Kind.EXECUTION_PACKAGE).get(5L).name(), "name");
         entityManager.clear();
         assertTrue(asset(CatenaryAssetType.PROFILE, "6802").getEnabled());
         assertEquals(100L, asset(CatenaryAssetType.PROFILE, "6802").getSourceSequenceNumber());
         assertTrue(asset(CatenaryAssetType.SECTION_INSULATOR, "8101").getEnabled());
 
         for (String operationId : List.of("9e1f2a3b-4c5d-4e6f-8a7b-0c1d2e3f4a5b", "1b2c3d4e-0005-4000-8000-000000000701",
-                "1b2c3d4e-0006-4000-8000-000000008101", "1b2c3d4e-0003-4000-8000-000000000052")) {
+                "1b2c3d4e-0006-4000-8000-000000008101", "1b2c3d4e-0003-4000-8000-000000000052", "1b2c3d4e-0002-4000-8000-000000000051",
+                "1b2c3d4e-0001-4000-8000-000000000005")) {
             assertEquals(InboxMessageStatus.PROCESSED,
                     inboxMessageRepository.findByMessageIdAndSourceService(operationId, SOURCE_SERVICE).orElseThrow().getStatus());
         }

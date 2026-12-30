@@ -412,6 +412,30 @@ is checked whether or not there is an order, because the defect goes into its re
 (409 `SHF-001`, the rule of an inspection recorded in a shift), and be within the scope of whoever
 writes (403 `SCP-403`).
 
+## Dashboard and map
+
+How the maintenance goes in a period (`ReportPeriod`), read by `MaintenanceOverviewReader` and counted by
+`DashboardAssembler` and `MapAssembler`. What counts is every enabled profile, disconnector and section
+insulator of the scope; a track section is not checked, its profiles are.
+
+| State of an asset (`AssetCheckState`) | When |
+|---|---|
+| `CHECKED` | A completed task or an inspection of it within the period |
+| `IN_PROGRESS` | Not checked, and with an open task in an order that has left draft; only if the period reaches today |
+| `PENDING` | The rest |
+
+- A track asks for what is its own and for what joins it with another one (an insulator between two tracks,
+  a disconnector in parallel); in the scope of a package each thing counts once.
+- The km are of the spans: each profile counts its own, up to the next one of its track. A jump of more than
+  1,000 m between two poles in a row is the kilometrage starting again, not a span (`TrackAxis`).
+- A defect is of the period if it was open at some moment of it; `openAtStart + detected = resolved + open`.
+  Open means open **at the end of the period**, so last year reads as it was then. The discarded ones do not
+  count. Its age and the days it took are counted in days of the reports' zone (`DefectAge`).
+- The poles go in the physical order of `mto-configuration` (`order_in_track`, `V31`), and by kp while a
+  profile does not carry it. A disconnector is at its pole; an insulator, at its kp between two poles of the
+  track, or at its turnout of this track; a station, from the first to the last of its own things. What has
+  no place on the axis is listed without a position.
+
 ## Materials (`MaintenanceMaterialUsage`)
 
 A line per (order, optional task, material, warehouse) with `plannedQuantity`, `consumedQuantity`

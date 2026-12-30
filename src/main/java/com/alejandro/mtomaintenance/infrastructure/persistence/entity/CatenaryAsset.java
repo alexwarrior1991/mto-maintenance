@@ -122,6 +122,18 @@ public class CatenaryAsset extends VersionedEntity {
     @Column(name = "sectioning")
     private String sectioning;
 
+    /**
+     * El puesto de un perfil en su via, en el orden fisico (V31): lo que ordena una via cuya kilometracion
+     * se reinicia. Solo lo lleva un {@code PROFILE} y solo lo escribe el upsert de datos maestros;
+     * {@code null} hasta que llega un evento que lo traiga, y entonces ordena el kp.
+     */
+    @Column(name = "order_in_track")
+    private Integer orderInTrack;
+
+    /** Cuantas mensulas lleva un perfil (V31), para dibujarlo. Lo escribe solo el upsert de datos maestros. */
+    @Column(name = "cantilever_count")
+    private Integer cantileverCount;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Column(name = "track_kind", columnDefinition = "track_kind")

@@ -79,6 +79,9 @@ GET             /defects/{id}/history | /revisions
 
 GET             /reports/progress             executionPackageId, trackId (also the insulators connecting to it), assetType, from, to, format
 GET             /reports/monthly              executionPackageId, month=yyyy-MM, format
+GET             /reports/dashboard            executionPackageId, trackId, from, to (dates), format
+GET             /reports/map                  executionPackageId, trackId (repeated), from, to (dates), stationId, assetType, state, severity (each
+                                              repeated), defects=ANY|OPEN|RESOLVED, fromKp, toKp, format
 
 GET             /operations/{id}              a background operation (202 of a Prefer: respond-async call): to whoever asked for it,
                                               maintenance-supervise or ops-write; anyone else gets 404
@@ -263,7 +266,7 @@ stands.
 
 ## Export (`?format=`)
 
-The three reports — `/shifts/{id}/report`, `/reports/progress`, `/reports/monthly` — take `format`
+The reports — `/shifts/{id}/report`, `/reports/progress`, `/reports/monthly` and the two below — take `format`
 with `json` (the default), `xlsx` or `pdf`. Same route, same security rule, same JSON contract when
 the parameter is absent; the download is an ordinary URL, so it can be linked or bookmarked.
 
@@ -319,6 +322,36 @@ voltageCutoffAt, netWorkMinutes, observations, parkings[{vehicleId, parkingSiteI
 description}]}`; `ResolveDefectRequest{resolutionNotes, correctionType, partsReplaced,
 resolvedInShiftId}` (the shift, when given, in progress or closed, on the track of the defect's asset
 or the one it connects with, 409 `SHF-001`, and within the scope of whoever writes, 403 `SCP-403`).
+
+### The dashboard and the map
+
+`GET /reports/dashboard` and `GET /reports/map` (`MaintenanceOverviewController`, `maintenance-read`) are the
+same reading told in two ways, so a figure of the dashboard is the one of what the map paints
+([`02-domain-model.md`](02-domain-model.md), *Dashboard and map*). The period is of days, both included, in
+`app.reports.time-zone`; without `to`, today, and without `from`, 1 January of that year; five years at most
+(`400 VAL-001`).
+
+The **dashboard** carries the progress (assets checked, in progress and pending, and km) of the scope, by
+package, by track and by asset type, and the defects of the period by severity, by month, by age and by
+track. The **map** carries each track with its poles in physical order, its disconnectors and section
+insulators with their `position` on the axis of the poles (pole `i` is at position `i`), its stations as a
+stretch, and its defects. What belongs to no track (a disconnector with only a station) comes in a last
+track with `trackId: null`, without positions. **The filters of the map remove nothing**: each thing says
+whether it `matches`, so the track is still drawn whole, and `matching` and `total` count both.
+
+Exported, both carry figures besides tables (`ReportFigure`), in English like the rest:
+
+- The **dashboard** `.xlsx` has its figures and its charts on the first sheet — native Excel charts that
+  read the `Chart data` sheet, so they can be changed or copied into a presentation —, one sheet per table
+  (progress by package, track and type; defects by severity, month, age and track; every defect) and
+  `Track map`, a row per track with a painted cell per pole. The PDF draws the same charts and the tracks,
+  and prints only the tables the charts do not already tell: progress and defects.
+- The **map** PDF draws each track by rows of poles, cropped to the stretch where something matches, with
+  what does not match faded and the filters in the subtitle; the `.xlsx` paints the same in cells and adds
+  the assets that match.
+
+Every workbook, these and the other three, prints all its columns on one page, with the headers of each
+table repeated.
 
 ## Changing a resource: `PUT`, `PATCH` and `version`
 

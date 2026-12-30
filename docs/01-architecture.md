@@ -42,10 +42,13 @@ Rules that keep the layers honest:
   checked, and always inside the writing statement.
 - Every state change of an order or a defect goes through `StatusHistoryService`, which records
   who changed what and why.
-- The three reports are exported by turning them into one `ReportDocument` and handing it to the
+- The reports are exported by turning them into one `ReportDocument` and handing it to the
   `ReportExporter` of the requested format. The exporters are `@Component`s indexed by format at
   startup, the same registry-by-key the master-data handlers use, so a new format is one class and
-  one enum constant: the controllers only choose between the DTO and a file.
+  one enum constant: the controllers only choose between the DTO and a file. A document may carry figures
+  (`ReportFigure`, sealed: tiles, donut, bars, track ribbons, track diagram), described without a format too:
+  the PDF draws them (`PdfFigureWriter`, `PdfChartPainter`, `PdfTrackPainter`) and the workbook makes native
+  charts and painted cells of them (`XlsxFigureWriter`, `XlsxChartWriter`, `XlsxTrackWriter`).
 
 ## Integrations
 

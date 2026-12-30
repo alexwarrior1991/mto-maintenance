@@ -84,11 +84,12 @@ applied. The purge logs what it deleted and counts it in `inbox.messages.purged{
 
 | Entity | Handler | Effect |
 |---|---|---|
-| `profile` | `ProfileMasterDataHandler` | Upsert `PROFILE` (`PRF-<id>`, name = `profileId`, kp, `track.id`, `track.executionPackageId`, `sectionings[].code` joined), then passes its track and package on to its disconnectors and its package to the insulators of its track / deactivate on `DELETED` |
+| `profile` | `ProfileMasterDataHandler` | Upsert `PROFILE` (`PRF-<id>`, name = `profileId`, kp, `track.id`, `track.executionPackageId`, `sectionings[].code` joined, `orderInTrack` and how many `cantilevers`), then passes its track and package on to its disconnectors and its package to the insulators of its track / deactivate on `DELETED` |
 | `disconnector` | `DisconnectorMasterDataHandler` | Upsert `DISCONNECTOR` (`DSC-<id>`, `station.id` or none; on a pole `profile.id` and `profile.kp`, and `track.id` when it switches another track than its pole's; without one its own `kp` and `track.id`; `connectedTrack.id` either way; `driveType` `MOTOR`/`MANUAL`, anything else stored as nothing; `disconnectorFunction.code` as it comes, trimmed, blank stored as nothing), then takes the package from its profile, and the track too unless it brought its own, or without a pole the package of its track, or with neither the one of its station (`station.executionPackageId`) / deactivate |
 | `section-insulator` | `SectionInsulatorMasterDataHandler` | Upsert `SECTION_INSULATOR` (`SIN-<id>`, `station.id`, `enabled`, `installationType`, `track.id`, `connectedTrack.id`, kp range) **plus its `switches[]` into `catenary_asset_switch`**, then takes the package of the profiles of its track / deactivate |
-| `track` | `TrackMasterDataHandler` | `DELETED` only: `deactivateByTrack(trackId)` |
-| `execution-package`, `station`, `cantilever`, `steady-arm`, `track-access-point` (`V28` of `mto-configuration`, for `mto-resources`) | none | logged and ignored |
+| `track` | `TrackMasterDataHandler` | Upsert its name and its package into `infrastructure_name` (`V31`) / `deactivateByTrack(trackId)` on `DELETED` |
+| `execution-package`, `station` | `ExecutionPackageMasterDataHandler`, `StationMasterDataHandler` (`InfrastructureNameSynchronizer`) | Upsert the name (`values.name`; of a station also `fullName` and its package) into `infrastructure_name` (`V31`) / nothing: the name of what is gone is kept |
+| `cantilever`, `steady-arm`, `track-access-point` (`V28` of `mto-configuration`, for `mto-resources`) | none | logged and ignored |
 
 A pole may carry several disconnectors since `V29` of `mto-configuration` (few, usually two): each is
 its own asset with its own `DSC-<id>`, `profile_source_id` is not unique and never was, and the profile

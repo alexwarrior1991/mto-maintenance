@@ -12,6 +12,7 @@ import com.alejandro.mtomaintenance.application.service.MaintenanceCodeGenerator
 import com.alejandro.mtomaintenance.application.service.MaintenanceInspectionService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceMaterialUsageService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceOrderService;
+import com.alejandro.mtomaintenance.application.service.MaintenanceOverviewService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceReportService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceShiftService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceTaskService;
@@ -593,6 +594,7 @@ class MtoMaintenanceApplicationTests extends PostgreSQLTestContainer {
                 MaintenanceInspectionService.class,
                 MaintenanceMaterialUsageService.class,
                 MaintenanceOrderService.class,
+                MaintenanceOverviewService.class,
                 MaintenanceReportService.class,
                 MaintenanceShiftService.class,
                 MaintenanceTaskService.class,

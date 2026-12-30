@@ -5,6 +5,8 @@ import com.alejandro.mtomaintenance.application.dto.export.ReportDocument;
 import com.alejandro.mtomaintenance.application.dto.export.ReportFormat;
 import com.alejandro.mtomaintenance.application.dto.export.ReportMediaTypes;
 import com.alejandro.mtomaintenance.application.dto.export.ReportValue;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftInstrumentResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportResponse;
@@ -13,6 +15,7 @@ import com.alejandro.mtomaintenance.application.service.ReportExporter;
 import com.alejandro.mtomaintenance.configuration.reports.ReportProperties;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.PossessionType;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.ShiftStatus;
+import com.alejandro.mtomaintenance.support.OverviewSamples;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import org.apache.poi.ss.usermodel.Cell;
@@ -22,9 +25,12 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.ss.util.PaneInformation;
+import org.apache.poi.xssf.usermodel.XSSFCellStyle;
+import org.apache.poi.xssf.usermodel.XSSFChart;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
+import org.openxmlformats.schemas.drawingml.x2006.chart.CTBarChart;
 import org.springframework.beans.BeanUtils;
 import org.springframework.util.ClassUtils;
 
@@ -37,6 +43,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -285,6 +293,122 @@ class ReportExportLayerTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new ReportDocument.Appendix("Inspections", new ReportDocument.Table(List.of(), List.of())));
         assertEquals(List.of(), document(rows(1)).appendices(), "a report without appendices has an empty list, not null");
+    }
+
+    @Test
+    void theDashboardWorkbookCarriesExcelChartsThatReadTheirOwnData() throws IOException {
+        byte[] bytes = exportService().exportDashboard(OverviewSamples.dashboard(), OverviewSamples.map(), ReportFormat.XLSX).content();
+
+        try (XSSFWorkbook workbook = (XSSFWorkbook) WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
+            assertEquals(List.of("Dashboard", "Progress by package", "Progress by track", "Progress by asset type", "Defects by severity",
+                    "Defects by month", "Open defects by age", "Open defects by track", "Defects", "Track map", "Chart data"), sheetNames(workbook));
+            XSSFSheet dashboard = workbook.getSheetAt(0);
+            List<XSSFChart> charts = dashboard.getDrawingPatriarch().getCharts();
+            assertEquals(List.of("Progress by package", "Progress by asset type", "Assets by state: 60% checked", "Defects detected and resolved by month",
+                    "Open defects by severity: 4 open", "Open and resolved by severity", "Tracks with most open defects", "Age of the open defects"),
+                    charts.stream().map(chart -> chart.getTitleText().getString()).toList());
+            assertEquals("60%", valueUnder(dashboard, "Progress"));
+            assertEquals("1", valueUnder(dashboard, "Open critical defects"));
+
+            CTBarChart byPackage = charts.getFirst().getCTChart().getPlotArea().getBarChartArray(0);
+            assertEquals(3, byPackage.sizeOfSerArray(), "checked, in progress and pending");
+            assertEquals("'Chart data'!$A$3:$A$4", byPackage.getSerArray(0).getCat().getStrRef().getF(), "the chart reads its sheet: a figure changed there moves it");
+            assertTrue(byPackage.xmlText().contains("overlap val=\"100\""), "the pieces of a stacked bar go one behind the other");
+            assertEquals(1, dashboard.getPrintSetup().getFitWidth(), "all the charts on one page when printed");
+            assertEquals(1, dashboard.getPrintSetup().getFitHeight());
+        }
+    }
+
+    @Test
+    void theMapWorkbookPaintsEachPoleInItsColumnWithWhatHangsFromIt() throws IOException {
+        MaintenanceMapResponse map = OverviewSamples.map(pole -> pole == 10);
+        byte[] bytes = exportService().exportMap(map, MaintenanceMapFilter.of(null, List.of(OverviewSamples.TRACK_ID), null, null), ReportFormat.XLSX).content();
+
+        try (XSSFWorkbook workbook = (XSSFWorkbook) WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
+            assertEquals(List.of("Summary", "Defects", "Assets", "Track map"), sheetNames(workbook), "no chart, so no sheet of data");
+            XSSFSheet tracks = workbook.getSheet("Track map");
+            Row poles = rowStarting(tracks, "Profiles");
+            assertEquals("17-1.6", poles.getCell(2).getStringCellValue(), "four poles of context before the one that matches");
+            assertEquals("17-1.14", poles.getCell(poles.getLastCellNum() - 1).getStringCellValue());
+            int column = 6;
+            assertEquals("17-1.10", poles.getCell(column).getStringCellValue());
+            assertEquals("FF17804A", colorOf(poles.getCell(column)));
+            assertEquals("FFF1F5F3", colorOf(poles.getCell(column + 1)), "what does not match fades");
+            assertEquals("18+000", rowStarting(tracks, "KP").getCell(column).getStringCellValue());
+            assertEquals(2d, rowStarting(tracks, "Cantilevers").getCell(column).getNumericCellValue());
+            assertEquals("NS 1", rowStarting(tracks, "Disconnectors").getCell(column).getStringCellValue());
+            assertEquals("DEF-000001\nDEF-000002", rowStarting(tracks, "Defects").getCell(column).getStringCellValue());
+            assertEquals("FF93164A", colorOf(rowStarting(tracks, "Defects").getCell(column)), "the colour of the worst one still open");
+            assertEquals("NET · Netanya", rowStarting(tracks, "Station").getCell(column).getStringCellValue());
+        }
+    }
+
+    @Test
+    void theDashboardAndTheMapPrintTheirFiguresTheirTracksAndTheirDefects() throws IOException {
+        ReportExportService exports = exportService();
+
+        String dashboard = printed(exports.exportDashboard(OverviewSamples.dashboard(), OverviewSamples.map(), ReportFormat.PDF));
+        for (String expected : List.of("Maintenance dashboard", "All packages", "01/01/2026 - 31/03/2026", "60 of 100 assets checked", "Progress by package",
+                "Open defects by severity", "Age of the open defects", "Tracks at a glance", "Progress by track", "DEF-000003", "Broken dropper")) {
+            assertTrue(dashboard.contains(expected), "missing " + expected + " in " + dashboard);
+        }
+        assertFalse(dashboard.contains("Open at month end"), "what the charts already say is only in the workbook");
+
+        String map = printed(exports.exportMap(OverviewSamples.map(pole -> pole == 10), MaintenanceMapFilter.of(null, null, null, null), ReportFormat.PDF));
+        for (String expected : List.of("Maintenance map", "EP6 · TRACK 1", "NET · Netanya", "17-1.10", "18+000", "Disconnector", "Section insulator",
+                "DEF-000001", "Resolved")) {
+            assertTrue(map.contains(expected), "missing " + expected + " in " + map);
+        }
+        assertFalse(map.contains("DEF-000003"), "only what matches");
+        assertFalse(map.contains("17-1.30"), "nor the stretch where nothing does");
+    }
+
+    @Test
+    void aMapWhereNothingMatchesIsStillAReportInBothFormats() throws IOException {
+        MaintenanceMapResponse nothing = OverviewSamples.map(pole -> false);
+        MaintenanceMapFilter filter = MaintenanceMapFilter.of(OverviewSamples.PACKAGE_ID, null, null, null);
+
+        assertTrue(printed(exportService().exportMap(nothing, filter, ReportFormat.PDF)).contains("Maintenance map"));
+        try (XSSFWorkbook workbook = (XSSFWorkbook) WorkbookFactory.create(
+                new ByteArrayInputStream(exportService().exportMap(nothing, filter, ReportFormat.XLSX).content()))) {
+            assertEquals(List.of("Summary", "Defects", "Assets"), sheetNames(workbook));
+        }
+    }
+
+    private static List<String> sheetNames(XSSFWorkbook workbook) {
+        return IntStream.range(0, workbook.getNumberOfSheets()).mapToObj(workbook::getSheetName).toList();
+    }
+
+    private static Row rowStarting(Sheet sheet, String text) {
+        return StreamSupport.stream(sheet.spliterator(), false)
+                .filter(row -> row.getCell(0) != null && row.getCell(0).getCellType() == CellType.STRING && text.equals(row.getCell(0).getStringCellValue()))
+                .findFirst().orElseThrow(() -> new AssertionError("no row starts with " + text));
+    }
+
+    /** El valor de una cifra del panel, que va debajo de su etiqueta. */
+    private static String valueUnder(Sheet sheet, String label) {
+        for (Row row : sheet) {
+            for (Cell cell : row) {
+                if (cell.getCellType() == CellType.STRING && label.equals(cell.getStringCellValue())) {
+                    return sheet.getRow(row.getRowNum() + 1).getCell(cell.getColumnIndex()).getStringCellValue();
+                }
+            }
+        }
+        throw new AssertionError("no tile is called " + label);
+    }
+
+    private static String colorOf(Cell cell) {
+        return ((XSSFCellStyle) cell.getCellStyle()).getFillForegroundXSSFColor().getARGBHex();
+    }
+
+    private static String printed(ExportedReport report) throws IOException {
+        StringBuilder text = new StringBuilder();
+        try (PdfReader reader = new PdfReader(report.content())) {
+            for (int page = 1; page <= reader.getNumberOfPages(); page++) {
+                text.append(new PdfTextExtractor(reader).getTextFromPage(page)).append('\n');
+            }
+        }
+        return flattened(text.toString());
     }
 
     /**

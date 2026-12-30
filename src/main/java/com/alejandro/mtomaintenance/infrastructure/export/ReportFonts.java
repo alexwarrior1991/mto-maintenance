@@ -40,6 +40,11 @@ final class ReportFonts {
     private ReportFonts() {
     }
 
+    /** La letra de lo que se dibuja, que se escribe sin pasar por un {@link Font}. */
+    static BaseFont base(boolean bold) {
+        return bold ? HELVETICA_BOLD : HELVETICA;
+    }
+
     private static BaseFont load(String name) {
         try {
             return BaseFont.createFont(name, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);

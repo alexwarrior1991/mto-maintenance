@@ -12,12 +12,16 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -243,5 +247,61 @@ class DomainModelTest {
         assertEquals(Optional.empty(), ShiftAvailability.restViolation("Avi", Duration.ZERO, earlier, tooSoon), "PT0S switches it off");
         assertEquals(Optional.empty(), ShiftAvailability.restViolation("Avi", Duration.ofHours(12),
                 new ShiftAvailability.Night("SH-000076", null, null), tooSoon), "Without the end of the night before it is not measured");
+    }
+
+    private static TrackAxis axis(String... kps) {
+        return new TrackAxis(Arrays.stream(kps).map(kp -> kp == null ? null : new BigDecimal(kp)).toList());
+    }
+
+    private static String at(TrackAxis axis, String kp) {
+        BigDecimal position = axis.position(new BigDecimal(kp));
+        return position == null ? null : position.toPlainString();
+    }
+
+    @Test
+    void aKpFallsOnItsSpanAndAJumpOfTheKilometrageIsNotOne() {
+        TrackAxis axis = axis("17900", "17960", "-60", "0", "60");
+
+        assertEquals("0.500", at(axis, "17930"));
+        assertEquals("1.000", at(axis, "17960"), "On a pole");
+        assertEquals("2.500", at(axis, "-30"));
+        assertEquals("-0.500", at(axis, "17800"), "Before the first pole, close to it");
+        assertEquals("4.500", at(axis, "400"), "After the last one, close to it");
+        assertNull(at(axis, "9000"), "Inside the jump, which holds almost everything: not of this track");
+        assertNull(axis.position(null));
+        assertEquals(0, new BigDecimal("60").compareTo(axis.spanAfter(0)));
+        assertNull(axis.spanAfter(1), "The jump");
+        assertNull(axis.spanAfter(4), "The last pole");
+        assertNull(axis().position(BigDecimal.ONE), "A track without poles");
+        assertEquals("2.500", at(axis("0", null, "100", "150"), "125"), "A pole without kp keeps its place and bounds nothing");
+        assertEquals("0.250", at(axis("200", "100", "0"), "175"), "A track counted backwards");
+    }
+
+    @Test
+    void namesWithNumbersAreSortedAsAPersonWould() {
+        List<String> names = new ArrayList<>(Arrays.asList("EP10", null, "ep6", "TRACK 10", "TRACK 2", "EP4", "EP11A", "EP11"));
+        names.sort(NaturalOrder.INSTANCE);
+        assertEquals(Arrays.asList("EP4", "ep6", "EP10", "EP11", "EP11A", "TRACK 2", "TRACK 10", null), names);
+    }
+
+    @Test
+    void aReportPeriodIsThisYearByDefaultAndHasNoMonthsAfterToday() {
+        LocalDate today = LocalDate.of(2026, 3, 10);
+
+        assertEquals(new ReportPeriod(LocalDate.of(2026, 1, 1), today), ReportPeriod.of(null, null, today));
+        assertEquals(LocalDate.of(2025, 1, 1), ReportPeriod.of(null, LocalDate.of(2025, 6, 30), today).from(), "The year it ends in");
+        ReportPeriod year = ReportPeriod.of(LocalDate.of(2025, 12, 15), LocalDate.of(2026, 12, 31), today);
+        assertEquals(List.of("2025-12", "2026-01", "2026-02", "2026-03"), year.monthsUntil(today).stream().map(Object::toString).toList());
+        assertTrue(year.contains(today));
+        assertFalse(year.contains(null));
+        assertThrows(IllegalArgumentException.class, () -> new ReportPeriod(today, today.minusDays(1)));
+        assertThrows(IllegalArgumentException.class, () -> new ReportPeriod(today, today.plusYears(5).plusDays(1)));
+        assertThrows(IllegalArgumentException.class, () -> new ReportPeriod(null, today));
+    }
+
+    @Test
+    void theAgeOfADefectHasFourSteps() {
+        assertEquals(List.of(DefectAge.UNDER_ONE_WEEK, DefectAge.UNDER_ONE_MONTH, DefectAge.UNDER_ONE_MONTH, DefectAge.UNDER_THREE_MONTHS,
+                DefectAge.OVER_THREE_MONTHS), LongStream.of(6, 7, 30, 90, 91).mapToObj(DefectAge::of).toList());
     }
 }

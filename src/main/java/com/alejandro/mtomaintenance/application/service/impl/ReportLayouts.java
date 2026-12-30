@@ -1,6 +1,10 @@
 package com.alejandro.mtomaintenance.application.service.impl;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -34,6 +38,9 @@ final class ReportLayouts {
     // no depende de con que codificacion se lea este .java.
     private static final String SUBTITLE_SEPARATOR = " \u00b7 ";
 
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final BigDecimal METRES_PER_KILOMETRE = BigDecimal.valueOf(1000);
+
     private ReportLayouts() {
     }
 
@@ -62,6 +69,30 @@ final class ReportLayouts {
                 .filter(part -> part != null && !part.isBlank())
                 .map(String::trim)
                 .collect(Collectors.joining(SUBTITLE_SEPARATOR));
+    }
+
+    /** Un punto kilometrico como se escribe en los planos: {@code 17+525}, {@code -0+077.96}. */
+    static String kp(BigDecimal metres) {
+        if (metres == null) {
+            return null;
+        }
+        BigDecimal[] parts = metres.abs().divideAndRemainder(METRES_PER_KILOMETRE);
+        String[] rest = parts[1].stripTrailingZeros().toPlainString().split("\\.");
+        return (metres.signum() < 0 ? "-" : "") + parts[0].toBigInteger() + "+" + "0".repeat(3 - rest[0].length()) + rest[0]
+                + (rest.length > 1 ? "." + rest[1] : "");
+    }
+
+    /** Una proporcion como se lee en una frase, sin decimales; una raya si no hay de que. */
+    static String percent(BigDecimal ratio) {
+        return ratio == null ? "-" : ratio.movePointRight(2).setScale(0, RoundingMode.HALF_UP) + "%";
+    }
+
+    static String decimal(BigDecimal value, int scale) {
+        return value.setScale(scale, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    static String period(LocalDate from, LocalDate to) {
+        return DAY.format(from) + " - " + DAY.format(to);
     }
 
     static String text(Object value) {

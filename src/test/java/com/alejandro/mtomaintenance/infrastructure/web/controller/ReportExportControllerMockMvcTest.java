@@ -4,9 +4,12 @@ import com.alejandro.mtomaintenance.application.dto.common.PageResponse;
 import com.alejandro.mtomaintenance.application.dto.export.ExportedReport;
 import com.alejandro.mtomaintenance.application.dto.export.ReportFormat;
 import com.alejandro.mtomaintenance.application.dto.export.ReportMediaTypes;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter;
+import com.alejandro.mtomaintenance.application.dto.report.MaintenanceMapFilter.DefectSituation;
 import com.alejandro.mtomaintenance.application.dto.report.ProgressReportResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.MaintenanceShiftResponse;
 import com.alejandro.mtomaintenance.application.dto.shift.ShiftReportResponse;
+import com.alejandro.mtomaintenance.application.service.MaintenanceOverviewService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceReportService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceShiftService;
 import com.alejandro.mtomaintenance.application.service.MaintenanceTaskService;
@@ -16,9 +19,13 @@ import com.alejandro.mtomaintenance.configuration.security.RestAuthenticationEnt
 import com.alejandro.mtomaintenance.configuration.security.SecurityAuthorityPrefixes;
 import com.alejandro.mtomaintenance.configuration.security.SecurityConfiguration;
 import com.alejandro.mtomaintenance.configuration.security.SecurityRoles;
+import com.alejandro.mtomaintenance.domain.model.AssetCheckState;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.CatenaryAssetType;
+import com.alejandro.mtomaintenance.infrastructure.persistence.entity.DefectSeverity;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.PossessionType;
 import com.alejandro.mtomaintenance.infrastructure.persistence.entity.ShiftStatus;
 import com.alejandro.mtomaintenance.infrastructure.web.exception.GlobalExceptionHandler;
+import com.alejandro.mtomaintenance.support.OverviewSamples;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +40,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -64,12 +72,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <p>Por la misma razon aloja lo que solo se ve por HTTP en la busqueda de turnos: el
  * {@code trackId} repetido.</p>
  */
-@WebMvcTest({MaintenanceReportController.class, MaintenanceShiftController.class})
+@WebMvcTest({MaintenanceReportController.class, MaintenanceOverviewController.class, MaintenanceShiftController.class})
 @Import({SecurityConfiguration.class, RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class, GlobalExceptionHandler.class})
 class ReportExportControllerMockMvcTest {
 
     private static final String PROGRESS = "/api/v1/maintenance/reports/progress";
     private static final String MONTHLY = "/api/v1/maintenance/reports/monthly";
+    private static final String DASHBOARD = "/api/v1/maintenance/reports/dashboard";
+    private static final String MAP = "/api/v1/maintenance/reports/map";
     private static final String SHIFTS = "/api/v1/maintenance/shifts";
 
     @Autowired
@@ -77,6 +87,9 @@ class ReportExportControllerMockMvcTest {
 
     @MockitoBean
     private MaintenanceReportService reportService;
+
+    @MockitoBean
+    private MaintenanceOverviewService overviewService;
 
     @MockitoBean
     private MaintenanceShiftService shiftService;
@@ -170,6 +183,58 @@ class ReportExportControllerMockMvcTest {
         mockMvc.perform(get(PROGRESS).param("format", "xlsx").with(role(SecurityRoles.OPS_METRICS)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errorCode").value("AUTH-403"));
+    }
+
+    @Test
+    void theDashboardIsJsonForTheScreenAndAFileWithItsTracksToPrint() throws Exception {
+        when(overviewService.dashboard(null, OverviewSamples.TRACK_ID, null, null)).thenReturn(OverviewSamples.dashboard());
+        when(overviewService.map(any())).thenReturn(OverviewSamples.map());
+        when(reportExports.exportDashboard(any(), any(), eq(ReportFormat.PDF)))
+                .thenReturn(new ExportedReport("maintenance-dashboard.pdf", ReportMediaTypes.PDF, bytes("%PDF")));
+
+        mockMvc.perform(get(DASHBOARD).param("trackId", "61").with(role(SecurityRoles.MAINTENANCE_READ)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.progress.ratio").value(0.6))
+                .andExpect(jsonPath("$.bySeverity[0].severity").value("CRITICAL"))
+                .andExpect(jsonPath("$.byMonth[0].month").value("2026-01"));
+        verify(overviewService, never()).map(any());
+
+        mockMvc.perform(get(DASHBOARD).param("trackId", "61").param("format", "pdf").with(role(SecurityRoles.MAINTENANCE_READ)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"maintenance-dashboard.pdf\""));
+        // El periodo que calculo el panel, no el que se pidio: las dos mitades del fichero son de los mismos dias.
+        verify(overviewService).map(MaintenanceMapFilter.of(null, List.of(OverviewSamples.TRACK_ID), OverviewSamples.FROM, OverviewSamples.TO));
+    }
+
+    @Test
+    void theMapTakesEveryFilterAndTheListsRepeatTheirParameter() throws Exception {
+        when(overviewService.map(any())).thenReturn(OverviewSamples.map());
+
+        mockMvc.perform(get(MAP).param("executionPackageId", "6").param("trackId", "61", "62").param("from", "2026-01-01").param("to", "2026-03-31")
+                        .param("stationId", "9").param("assetType", "PROFILE", "DISCONNECTOR").param("state", "PENDING")
+                        .param("severity", "HIGH", "CRITICAL").param("defects", "OPEN").param("fromKp", "-77.960").param("toKp", "17500")
+                        .with(role(SecurityRoles.MAINTENANCE_READ)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tracks[0].poles[0].state").value("CHECKED"))
+                .andExpect(jsonPath("$.tracks[0].equipment[1].position").value(20.5));
+
+        verify(overviewService).map(new MaintenanceMapFilter(6L, List.of(61L, 62L), OverviewSamples.FROM, OverviewSamples.TO, 9L,
+                Set.of(CatenaryAssetType.PROFILE, CatenaryAssetType.DISCONNECTOR), Set.of(AssetCheckState.PENDING),
+                Set.of(DefectSeverity.HIGH, DefectSeverity.CRITICAL), DefectSituation.OPEN, new BigDecimal("-77.960"), new BigDecimal("17500")));
+    }
+
+    @Test
+    void theDashboardAndTheMapAreReadWithTheReadRoleAndAWrongFilterIsA400() throws Exception {
+        for (String route : List.of(DASHBOARD, MAP)) {
+            mockMvc.perform(get(route)).andExpect(status().isUnauthorized());
+            mockMvc.perform(get(route).with(role(SecurityRoles.OPS_METRICS))).andExpect(status().isForbidden());
+            mockMvc.perform(get(route).param("format", "csv").with(role(SecurityRoles.MAINTENANCE_READ))).andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get(MAP).param("severity", "HUGE").with(role(SecurityRoles.MAINTENANCE_READ)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.validationErrors[0].field").value("severity"));
+
+        verifyNoInteractions(overviewService, reportExports);
     }
 
     /**

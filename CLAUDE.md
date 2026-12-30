@@ -278,10 +278,11 @@ Consumer of the master-data channel of `mto-configuration` (`mto.master-data.exc
 by default and `quorum` with `app.rabbitmq.queues.type`, as on OpenShift, with `x-delivery-limit` 5 —
 `ConsumerQueueProperties`, which declares them exactly as before when `classic`, because a new argument
 on an existing queue is refused by the broker) through the same idempotent **inbox** as
-`mto-stock` (`inbox_message`, unique `(message_id, source_service)`). Four `MasterDataEntityHandler`s:
-`profile`, `disconnector`, `section-insulator` (upsert/deactivate assets) and `track` (`DELETED`
-only, deactivates every asset on the track). The other five entity names (`execution-package`, `station`,
-`cantilever`, `steady-arm` and, since `V28` of `mto-configuration`, `track-access-point`, which
+`mto-stock` (`inbox_message`, unique `(message_id, source_service)`). Six `MasterDataEntityHandler`s:
+`profile`, `disconnector`, `section-insulator` (upsert/deactivate assets), `track` (its name; `DELETED`
+deactivates every asset on it) and `execution-package` and `station` (only their names, `V31`:
+`infrastructure_name`, native upsert with the watermark, never deleted). The other three entity names
+(`cantilever`, `steady-arm` and, since `V28` of `mto-configuration`, `track-access-point`, which
 `mto-resources` consumes) are logged and ignored. Since its `V29` a pole may carry several
 disconnectors: each is its own asset, and the profile event's `disconnectors` (and `disconnector`) are
 not read here.
@@ -307,7 +308,7 @@ shift reads the dates from the snapshot. This queue must
 exist before `mto-resources` publishes (`mandatory=true` there): deploy this service first.
 
 The examples both producers version are copied here, as `mto-notification` and `mto-resources` copy
-theirs: `src/test/resources/contracts/mto-configuration/` (the four entities with a handler) and
+theirs: `src/test/resources/contracts/mto-configuration/` (the six entities with a handler) and
 `contracts/mto-resources/` (`person`, `team`, `vehicle` and `instrument`, their three events), from each
 producer's `docs/messaging/examples/`. `MessagingLayerTest` reads every copied file with the channel's
 converter and the real consumer, and `MasterDataAssetSyncDataJpaTest` takes them through the consumer,
@@ -406,9 +407,22 @@ to stock) and left `FAILED` with what it had in doubt, the order goes on, and af
 `app.stock.sync.immediate-retry`. The one-line paths (`syncNow`, `releaseNow`, `reserve(usage)`,
 `consume`/`release` of one line) stay synchronous on the caller's thread.
 
+### Dashboard and map
+
+`GET /reports/dashboard` and `GET /reports/map` (`MaintenanceOverviewController`) are one reading told in two
+ways: `MaintenanceOverviewReader` applies the rules once (what is `CHECKED`, `IN_PROGRESS` or `PENDING` in a
+`ReportPeriod`, which defects were open in it) and `DashboardAssembler` (`ProgressStatistics`,
+`DefectStatistics`) and `MapAssembler` (`MapTrackAssembler`, `MapMatcher`) count and place it, so a figure of
+the dashboard is always the one of what the map paints (`docs/02-domain-model.md`, *Dashboard and map*). A new
+figure goes into an assembler, never into a query of its own; the queries are the plain projections of
+`MaintenanceOverviewRepository`, bounded by `OverviewScope`. The place of each thing on its track is
+`TrackAxis` (`domain/model`): the poles in physical order (`order_in_track`, `V31`), a jump of the kilometrage
+is not a span. The filters of the map remove nothing, they set `matches`; what belongs to no track comes with
+`trackId: null`. The names are `infrastructure_name`, and `#id` in a report without one.
+
 ### Report export
 
-The three reports (`GET /shifts/{id}/report`, `/reports/progress`, `/reports/monthly`) take
+The reports (`GET /shifts/{id}/report`, `/reports/progress`, `/reports/monthly`, `/reports/dashboard` and `/reports/map`) take
 `?format=json|xlsx|pdf`, `json` by default: same routes, same `MAINTENANCE_READ` rule, unchanged JSON
 contract. Each report is turned into one format-neutral `ReportDocument`
 (`application/dto/export`: header pairs, an optional table, totals, titled appendix tables — the
@@ -418,7 +432,12 @@ layout in `application/service/impl`, and `ReportExportServiceImpl` hands it to 
 of the requested format. The exporters are `@Component`s indexed by format at startup — the same
 registry-by-key as the master-data handlers, failing the startup on a duplicate or a missing one — so
 POI and OpenPDF live only in `infrastructure/export` and a new format is one class plus one
-`ReportFormat` constant, with no controller change. Headers are in English on purpose (the catalogue
+`ReportFormat` constant, with no controller change. A document may carry
+figures (`ReportFigure`, sealed and format-neutral like the values; their colours, `ReportTone`, are the ones
+of the web apps): `DashboardReportLayout`, `MapReportLayout` and what they share, `TrackFigures`, build them,
+`PdfFigureWriter` draws them and `XlsxFigureWriter` turns them into **native Excel charts** over their
+`Chart data` sheet and tracks of painted cells; every text of them is a label of `ReportLabels`, in English.
+An appendix may be only of the workbook (`Appendix.printed`). Headers are in English on purpose (the catalogue
 and the enum values printed in the cells already are); see `ReportLayouts` for that. Instants are
 printed in `app.reports.time-zone` (`Asia/Jerusalem` by default, `ReportProperties`), turned into dates
 only by `ReportTime`, and `MaintenanceReportServiceImpl` cuts its months and inspection days in the
@@ -467,7 +486,8 @@ A background operation keeps its request's source, URI and correlation in its re
 - One class per layer: `BusinessLayerTest`, `RestControllerLayerTest` +
   `MaintenanceOrderControllerMockMvcTest` + `ReportExportControllerMockMvcTest` (a `@WebMvcTest`
   slice only loads the controllers it names, so the export endpoints cannot live in the order one),
-  `ReportExportLayerTest` (reopens the generated .xlsx with POI and the .pdf with OpenPDF),
+  `ReportExportLayerTest` (reopens the generated .xlsx with POI and the .pdf with OpenPDF; the dashboard and
+  the map from `support/OverviewSamples`, already calculated, with their charts and their painted poles),
   `PersistenceLayerTest` +
   `InboxMessageRepositoryDataJpaTest` (the purge statements too) + `MasterDataAssetSyncDataJpaTest`, `EnversAuditDataJpaTest`
   (disables the test transaction on purpose), `MapperLayerTest`, `MessagingLayerTest`,
@@ -500,5 +520,6 @@ index in `PersistenceLayerTest`; the real routes with their two roles in `Mainte
 progress report end to end against PostgreSQL (what counts as worked, with and without a window, by package,
 track and type) and the
 statements an order with many tasks takes (never one per task) are counted in `MasterDataAssetSyncDataJpaTest`,
+where the dashboard and the map are calculated too, over one same fixture (`overviewWork`);
 the indexes of `V29` are asserted in `PersistenceLayerTest`, and the history of an order with its tasks and
 their types in `EnversAuditDataJpaTest`.

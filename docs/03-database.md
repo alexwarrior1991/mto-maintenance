@@ -521,6 +521,21 @@ seventeen definitions.
 
 Neither table is audited (native SQL only), so there is no `_aud` twin.
 
+## Names of the infrastructure and physical order (`V31`)
+
+`infrastructure_name` (`kind` `EXECUTION_PACKAGE`/`TRACK`/`STATION`, `source_id`, `name`, `full_name` for
+a station only, `execution_package_id`, `source_sequence_number`, `updated_at`; primary key `(kind,
+source_id)`): the names of the packages, tracks and stations of `mto-configuration`, which here were
+only ids. A printed report says `EP6`, and the id of a package has nothing to do with its name. Written
+only by `InfrastructureNameRepository.upsert` (native, the watermark inside the `WHERE`); not an entity,
+not audited. A deletion does not touch it: the name of what is gone is still needed for the work done
+on it.
+
+`catenary_asset` (and its `_aud` twin) gains `order_in_track` and `cantilever_count`, of a profile only
+(`CHECK`s): its place in the physical order of its track, which its kp alone does not give (a track may
+restart its kilometrage), and how many cantilevers it carries. Null until the next event of each profile,
+which is a republication in `mto-configuration`; meanwhile a track is ordered by kp.
+
 ## Auditing (`V4`)
 
 `audit_revision` (custom revision entity: instant, username, user id, source) and the `_aud`
